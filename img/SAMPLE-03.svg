@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 330" font-family="sans-serif" font-size="22">
+  <rect width="600" height="330" fill="#fff"/>
+  <g stroke="#000" stroke-width="3" fill="none">
+    <ellipse cx="100" cy="80" rx="95" ry="45"/>
+    <rect x="250" y="50" width="100" height="60" rx="6"/>
+    <rect x="450" y="50" width="130" height="60" rx="6"/>
+    <rect x="235" y="230" width="130" height="60" rx="6"/>
+    <line x1="195" y1="80" x2="250" y2="80"/>
+    <line x1="350" y1="80" x2="450" y2="80"/>
+    <line x1="300" y1="110" x2="300" y2="230"/>
+  </g>
+  <g fill="#000" text-anchor="middle">
+    <text x="100" y="88" font-size="20">インターネット</text>
+    <text x="300" y="88">FW</text>
+    <text x="515" y="88">内部LAN</text>
+    <text x="300" y="268">DMZ</text>
+    <text x="222" y="65" font-weight="bold">a</text>
+    <text x="400" y="65" font-weight="bold">c</text>
+    <text x="320" y="180" font-weight="bold">b</text>
+  </g>
+</svg>
