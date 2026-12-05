@@ -1,5 +1,5 @@
 // オフライン対応。アプリや問題データを更新したら VERSION を変える
-const VERSION = '2026-12-05-4';
+const VERSION = '2026-12-05-5';
 const CACHE = 'a2-' + VERSION;
 const SHELL = [
   './',
