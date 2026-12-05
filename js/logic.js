@@ -157,6 +157,61 @@
     return fmtDate(d).replace(/-/g, '') + '-' + pad(d.getHours()) + pad(d.getMinutes());
   }
 
+  // ---------- モチベーション管理 ----------
+  function dayDiff(fromStr, toStr) {
+    const [y1, m1, d1] = fromStr.split('-').map(Number);
+    const [y2, m2, d2] = toStr.split('-').map(Number);
+    return Math.round((Date.UTC(y2, m2 - 1, d2) - Date.UTC(y1, m1 - 1, d1)) / 86400000);
+  }
+
+  // 試験日までの日数（試験日当日は0、過ぎたら負）
+  function daysUntil(examDate, todayStr) {
+    if (!examDate || !/^\d{4}-\d{2}-\d{2}$/.test(examDate)) return null;
+    return dayDiff(todayStr, examDate);
+  }
+
+  function localDayOf(iso) { return fmtDate(new Date(iso)); }
+
+  // 連続学習日数。今日まだ解いていなければ、昨日までの連続を数える
+  function studyStreak(attempts, todayStr) {
+    const days = new Set(attempts.map(a => localDayOf(a.ts)));
+    let d = days.has(todayStr) ? todayStr : addDays(todayStr, -1);
+    let n = 0;
+    while (days.has(d)) { n++; d = addDays(d, -1); }
+    return { days: n, studiedToday: days.has(todayStr) };
+  }
+
+  // 直近 n 日の日ごとの解答数と正解数（古い日から順）
+  function dailyCounts(attempts, todayStr, n) {
+    const rows = [];
+    const idx = new Map();
+    for (let i = n - 1; i >= 0; i--) {
+      const date = addDays(todayStr, -i);
+      const r = { date, count: 0, correct: 0 };
+      idx.set(date, r);
+      rows.push(r);
+    }
+    for (const a of attempts) {
+      const r = idx.get(localDayOf(a.ts));
+      if (r) { r.count++; if (a.correct) r.correct++; }
+    }
+    return rows;
+  }
+
+  // 直近 n 問の正答率
+  function recentRate(attempts, n) {
+    const recent = attempts.slice().sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0)).slice(-n);
+    if (!recent.length) return { rate: null, count: 0 };
+    return { rate: recent.filter(a => a.correct).length / recent.length, count: recent.length };
+  }
+
+  // 1回以上解いた問題の数（今の問題データにあるものだけ）
+  function coverage(attempts, allIds) {
+    const all = new Set(allIds);
+    const seen = new Set(attempts.map(a => a.qid).filter(id => all.has(id)));
+    return { seen: seen.size, total: all.size };
+  }
+
   // ---------- バックアップの検査 ----------
   // 決まった形・型・長さのデータだけを通し、余計な項目は捨てる。1件でもおかしければ全体を断る
   const MAX_ROWS = 200000;
@@ -240,5 +295,6 @@
     CATEGORIES, INTERVALS, REMOVE_AFTER_STREAK,
     today, addDays, categoryLabel, updateReview, selectSet, computeStats,
     buildLogRows, toCSV, fmtDateTime, fileStamp, shuffle, sanitizeBackup,
+    daysUntil, studyStreak, dailyCounts, recentRate, coverage,
   };
 })(typeof window !== 'undefined' ? window : globalThis);
