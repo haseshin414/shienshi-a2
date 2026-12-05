@@ -38,19 +38,19 @@
 
   function percent(rate) { return rate === null ? '—' : Math.round(rate * 100) + '%'; }
 
+  function parseDay(str) { const [y, m, d] = str.split('-').map(Number); return new Date(y, m - 1, d); }
   function dateLabel(str) {
-    const [y, m, d] = str.split('-').map(Number);
-    const wd = WEEKDAYS[new Date(y, m - 1, d).getDay()];
-    return `${y}年${m}月${d}日（${wd}）`;
+    const d = parseDay(str);
+    return `${d.getFullYear()}.${d.getMonth() + 1}.${d.getDate()}（${WEEKDAYS[d.getDay()]}）`;
   }
 
   // 下のタブ
   const ICONS = {
-    home: '<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/>',
-    stats: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
-    flags: '<path d="M5 21V4h11l-2 4 2 4H5"/>',
-    data: '<path d="M12 3v12M7 10l5 5 5-5M4 19h16"/>',
-    settings: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/>',
+    home: '<path d="M4 10.5L12 4l8 6.5V20H4z"/>',
+    stats: '<path d="M5 20V12M12 20V5M19 20v-5"/>',
+    flags: '<path d="M6 21V4h10l-2 4 2 4H6"/>',
+    data: '<path d="M12 4v11M7.5 10.5L12 15l4.5-4.5M5 20h14"/>',
+    settings: '<path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/>',
   };
   const TABS = [['home', 'ホーム'], ['stats', '成績'], ['flags', 'フラグ'], ['data', 'データ'], ['settings', '設定']];
   const TAB_OF = { home: 'home', stats: 'stats', flags: 'flags', flagdetail: 'flags', data: 'data', settings: 'settings' };
@@ -76,7 +76,9 @@
     window.scrollTo(0, 0);
   }
 
-  function pageHead(title) { return `<header class="pagehead"><h1>${esc(title)}</h1></header>`; }
+  function pageHead(title, sub) {
+    return `<header class="pagehead"><h1>${esc(title)}</h1>${sub ? `<p class="pagehead-sub">${esc(sub)}</p>` : ''}</header>`;
+  }
 
   let toastTimer = null;
   function toast(msg) {
@@ -85,7 +87,7 @@
     el.textContent = msg;
     el.classList.add('show');
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => el.classList.remove('show'), 1800);
+    toastTimer = setTimeout(() => el.classList.remove('show'), 1600);
   }
 
   // 解答時間：アプリが裏に回っている間は数えない
@@ -144,18 +146,17 @@
     render(`
       ${pageHead('設定')}
       <section class="card">
-        <h2 class="card-title">試験日</h2>
-        <p class="note">ホーム画面に「試験まであと何日」を表示します。</p>
+        <h2 class="label">試験日</h2>
         <input class="date-input" type="date" data-act="examDate" value="${esc(s.examDate)}" aria-label="試験日">
-        ${s.examDate ? '<button class="btn ghost small" data-act="clearExam">試験日を消す</button>' : ''}
+        ${s.examDate ? '<button class="textbtn danger" data-act="clearExam">試験日を消す</button>' : ''}
       </section>
       <section class="card">
-        <h2 class="card-title">目標の正答率</h2>
-        <p class="note">科目A-2の合格基準は60%です。余裕をもって高めに置くのがおすすめです。</p>
+        <h2 class="label">目標の正答率</h2>
         ${segmented('targetRate', TARGET_CHOICES, s.targetRate, v => Math.round(v * 100) + '%')}
+        <p class="note">合格ラインは60%。少し上を狙っておくと安心です。</p>
       </section>
       <section class="card">
-        <h2 class="card-title">1日の目標問題数</h2>
+        <h2 class="label">1日に解く数</h2>
         ${segmented('dailyGoal', GOAL_CHOICES, s.dailyGoal, v => v + '問')}
       </section>
       <p class="note center">収録 ${state.questions.length}問</p>
@@ -165,15 +166,14 @@
   // ---------- ホーム ----------
   function examBlock(today) {
     const n = L.daysUntil(state.settings.examDate, today);
-    if (n === null) {
-      return `<button class="hero-set" data-act="settings">試験日を設定すると、残り日数を表示します ›</button>`;
-    }
+    if (n === null) return `<button class="hero-set" data-act="settings">試験日を入れておく <span aria-hidden="true">→</span></button>`;
     if (n > 0) {
-      return `<div class="countdown"><span class="cd-label">試験まで あと</span><span class="cd-num" data-id="days">${n}</span><span class="cd-unit">日</span></div>
-        <div class="cd-date">${dateLabel(state.settings.examDate)}</div>`;
+      return `<p class="hero-label">試験まで</p>
+        <div class="countdown"><span class="cd-num" data-id="days">${n}</span><span class="cd-unit">日</span></div>
+        <p class="cd-date">${dateLabel(state.settings.examDate)}</p>`;
     }
-    if (n === 0) return `<div class="countdown"><span class="cd-num small">今日が試験日</span></div><div class="cd-date">落ち着いていきましょう</div>`;
-    return `<button class="hero-set" data-act="settings">試験日を過ぎています。次の試験日を設定 ›</button>`;
+    if (n === 0) return `<p class="hero-label">試験当日</p><div class="countdown"><span class="cd-text">いってらっしゃい</span></div>`;
+    return `<button class="hero-set" data-act="settings">次の試験日を入れる <span aria-hidden="true">→</span></button>`;
   }
 
   async function showHome() {
@@ -190,62 +190,62 @@
     const maxDay = Math.max(1, ...week.map(d => d.count));
     const targetPct = Math.round(s.targetRate * 100);
 
-    let rateMsg = 'まだ記録がありません';
+    let rateNote = 'まだ記録がありません';
     if (recent.rate !== null) {
       const diff = targetPct - Math.round(recent.rate * 100);
-      rateMsg = diff <= 0 ? '<span class="good">目標クリア</span>' : `目標まで あと <b>${diff}</b> ポイント`;
+      rateNote = diff <= 0 ? `目標${targetPct}%を超えています` : `目標${targetPct}%まで あと${diff}`;
     }
 
     render(`
       <section class="hero">
-        <div class="hero-row">
-          <span class="brand">支援士 科目A-2</span>
-          <span class="streak ${streak.days ? 'on' : ''}" data-id="streak">連続 <b>${streak.days}</b> 日</span>
+        <div class="hero-top">
+          <span class="brand">支援士 A-2</span>
+          <span class="streak ${streak.days ? 'on' : ''}" data-id="streak"><i></i>${streak.days ? `連続 ${streak.days}日` : '今日が1日目'}</span>
         </div>
         ${examBlock(today)}
       </section>
 
       <div class="layout">
         <div class="col-main">
-          ${active ? `<button class="btn primary big-cta" data-act="resume">続きから（${active.index + 1}問目 / ${active.qids.length}問）</button>` : ''}
-          <button class="btn ${active ? 'secondary' : 'primary big-cta'}" data-act="start">${SET_SIZE}問はじめる</button>
-          <div class="card review-card ${due ? 'has-due' : ''}">
-            <span>今日の復習</span><span><b class="big" data-id="due">${due}</b> 件</span>
+          ${active ? `<button class="btn primary big-cta" data-act="resume">つづきから<small>${active.index + 1}問目 / ${active.qids.length}</small></button>` : ''}
+          <button class="btn ${active ? 'secondary' : 'primary big-cta'}" data-act="start">${SET_SIZE}問とく</button>
+          <div class="row-card ${due ? 'has-due' : ''}">
+            <span>今日の復習</span><span class="num"><b data-id="due">${due}</b>問</span>
           </div>
-          ${due ? '<p class="note">復習の問題は、セットの最初に出ます。</p>' : ''}
+          ${due ? '<p class="note">次のセットの最初に出ます。</p>' : ''}
         </div>
 
         <aside class="col-side">
-          <section class="card">
-            <div class="card-head"><h2 class="card-title">今日の目標</h2><span class="card-val"><b data-id="today">${todayCount}</b> / ${s.dailyGoal}問</span></div>
+          <section class="card stat-card">
+            <div class="stat-top"><h2 class="label">今日</h2><span class="num"><b data-id="today">${todayCount}</b><small>/${s.dailyGoal}問</small></span></div>
             <div class="meter"><div class="meter-fill ${goalPct >= 100 ? 'done' : ''}" data-w="${goalPct}"></div></div>
-            <p class="note">${goalPct >= 100 ? '<span class="good">今日の目標を達成しました</span>' : `あと ${s.dailyGoal - todayCount}問`}</p>
+            <p class="note">${goalPct >= 100 ? '今日のぶんは達成。' : `あと${s.dailyGoal - todayCount}問`}</p>
           </section>
 
-          <section class="card">
-            <div class="card-head"><h2 class="card-title">正答率（直近${recent.count || 100}問）</h2><span class="card-val big">${percent(recent.rate)}</span></div>
-            <div class="meter with-target">
+          <section class="card stat-card">
+            <div class="stat-top"><h2 class="label">正答率<small>直近${recent.count || 100}問</small></h2><span class="num"><b>${recent.rate === null ? '—' : Math.round(recent.rate * 100)}</b><small>${recent.rate === null ? '' : '%'}</small></span></div>
+            <div class="meter">
               <div class="meter-fill ${recent.rate !== null && recent.rate >= s.targetRate ? 'done' : ''}" data-w="${recent.rate === null ? 0 : Math.round(recent.rate * 100)}"></div>
               <div class="target-mark" data-left="${targetPct}"></div>
             </div>
-            <p class="note">目標 ${targetPct}%・${rateMsg}</p>
+            <p class="note">${rateNote}</p>
           </section>
 
-          <section class="card">
-            <div class="card-head"><h2 class="card-title">学習した問題</h2><span class="card-val"><b>${cov.seen}</b> / ${cov.total}問</span></div>
+          <section class="card stat-card">
+            <div class="stat-top"><h2 class="label">手をつけた問題</h2><span class="num"><b>${cov.seen}</b><small>/${cov.total}</small></span></div>
             <div class="meter"><div class="meter-fill" data-w="${cov.total ? Math.round(cov.seen / cov.total * 100) : 0}"></div></div>
-            <p class="note">まだ解いていない問題 ${cov.total - cov.seen}問</p>
+            <p class="note">${cov.total - cov.seen ? `まだ${cov.total - cov.seen}問 残っています` : 'ひと通り解きました'}</p>
           </section>
 
-          <section class="card">
-            <h2 class="card-title">直近7日</h2>
+          <section class="card stat-card">
+            <h2 class="label">この1週間</h2>
             <div class="week">
               ${week.map((d, i) => {
-                const wd = WEEKDAYS[new Date(...d.date.split('-').map((v, j) => j === 1 ? v - 1 : +v)).getDay()];
-                return `<div class="day ${i === week.length - 1 ? 'is-today' : ''}">
+                const isToday = i === week.length - 1;
+                return `<div class="day ${isToday ? 'is-today' : ''}">
                   <span class="day-n">${d.count || ''}</span>
                   <div class="day-bar"><div class="day-fill" data-h="${Math.round(d.count / maxDay * 100)}"></div></div>
-                  <span class="day-l">${i === week.length - 1 ? '今日' : wd}</span>
+                  <span class="day-l">${isToday ? '今日' : WEEKDAYS[parseDay(d.date).getDay()]}</span>
                 </div>`;
               }).join('')}
             </div>
@@ -258,7 +258,7 @@
   async function startNewSet() {
     const active = await getActiveSet();
     if (active) {
-      const ok = confirm(`中断中のセット（${active.index}/${active.qids.length}問 解答済み）を終了して、新しく${SET_SIZE}問はじめますか？\n解答済みの記録は残ります。`);
+      const ok = confirm(`途中のセット（${active.index}/${active.qids.length}問）を終えて、新しく始めますか？\n解いたぶんの記録は残ります。`);
       if (!ok) return;
       active.status = 'abandoned';
       active.endedAt = new Date().toISOString();
@@ -267,7 +267,7 @@
     const [reviews, attempts] = await Promise.all([db.getAll('review'), db.getAll('attempts')]);
     const answered = new Set(attempts.map(a => a.qid));
     const qids = L.selectSet(state.questions.map(q => q.id), reviews, answered, today, SET_SIZE);
-    if (!qids.length) { alert('問題データがありません。'); return; }
+    if (!qids.length) { alert('問題が入っていません。'); return; }
     const set = { id: 'S' + Date.now(), qids, index: 0, results: [], startedAt: new Date().toISOString(), status: 'active' };
     await db.startSet(set, active);
     state.set = set;
@@ -297,10 +297,10 @@
   }
 
   function qHeader(q, isReview) {
-    return `<div class="chips">
-      <span class="chip">${esc(L.categoryLabel(q.category))}</span>
-      ${isReview ? '<span class="chip review badge">復習</span>' : ''}
-      <span class="chip plain">${esc(sourceText(q))}</span>
+    return `<div class="qmeta">
+      <span class="cat">${esc(L.categoryLabel(q.category))}</span>
+      ${isReview ? '<span class="badge">復習</span>' : ''}
+      <span class="src">${esc(sourceText(q))}</span>
     </div>`;
   }
 
@@ -322,7 +322,7 @@
     state.isReview = !!(rv && rv.due <= L.today());
     render(`
       ${quizBar(set, set.index)}
-      <article class="qcard">
+      <article class="qbody">
         ${qHeader(q, state.isReview)}
         <div class="qtext">${esc(q.question)}</div>
         ${q.image ? `<img class="qimg" src="${esc(q.image)}" alt="問題の図表">` : ''}
@@ -371,7 +371,7 @@
       state.last = { q, choice, correct, finished };
       await showExplanation(q, choice, correct, finished);
     } catch (e) {
-      alert('保存に失敗しました：' + e.message);
+      alert('保存できませんでした：' + e.message);
       showHome();
     } finally {
       answering = false;
@@ -383,30 +383,30 @@
     const ex = q.explanation || {};
     const others = ex.others || {};
     return `
-      ${q.needsCheck ? '<p class="warn">この解説は要確認です（作成者の自信が低い）</p>' : ''}
-      <section class="card">
-        <h2 class="card-title">正解の理由</h2>
+      ${q.needsCheck ? '<p class="warn">この解説はまだ自信がありません。念のため確かめてください。</p>' : ''}
+      <section class="why">
+        <h2 class="label">なぜ ${esc(q.answer)} が正解？</h2>
         <p>${esc(ex.correct)}</p>
       </section>
-      <h2 class="section-title">選択肢ごとの説明</h2>
+      <h2 class="label section">選択肢ごとに</h2>
       ${Object.entries(q.choices).map(([k, v]) => {
         const isAns = k === q.answer;
         const isPicked = k === choice;
         const cls = isAns ? 'is-answer' : (isPicked ? 'is-wrong' : '');
-        const tags = (isAns ? '<span class="tag ok">正解</span>' : '') + (isPicked ? '<span class="tag pick">あなたの答え</span>' : '');
+        const tags = (isAns ? '<span class="tag ok">正解</span>' : '') + (isPicked && !isAns ? '<span class="tag ng">あなた</span>' : '') + (isPicked && isAns ? '<span class="tag pick">あなた</span>' : '');
         return `<div class="opt ${cls}">
-          <div class="opt-head"><span class="lab">${esc(k)}</span>${tags}</div>
-          <div class="otext">${esc(v)}</div>
-          ${isAns ? '' : `<div class="reason">${esc(others[k] || '（説明なし）')}</div>`}
+          <div class="opt-head"><span class="lab">${esc(k)}</span><span class="otext">${esc(v)}</span>${tags}</div>
+          ${isAns ? '' : `<p class="reason">${esc(others[k] || '（説明なし）')}</p>`}
         </div>`;
       }).join('')}
-      <p class="meta" data-id="source">出典：${esc(sourceText(q))}（問題ID ${esc(q.id)}）</p>
+      <p class="meta" data-id="source">出典　${esc(sourceText(q))}　<span class="mono">${esc(q.id)}</span></p>
     `;
   }
 
   async function flagButton(qid) {
     const f = await db.get('flags', qid);
-    return `<button class="btn flag" data-act="flag" data-qid="${esc(qid)}" aria-pressed="${f ? 'true' : 'false'}">${f ? '⚑ 解説が怪しい（フラグ中）' : '⚐ 解説が怪しい'}</button>`;
+    return `<button class="flagbtn" data-act="flag" data-qid="${esc(qid)}" aria-pressed="${f ? 'true' : 'false'}">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 21V4h10l-2 4 2 4H6"/></svg>${f ? 'あやしい印をつけています' : '解説があやしい'}</button>`;
   }
 
   async function showExplanation(q, choice, correct, finished) {
@@ -414,19 +414,18 @@
     render(`
       ${quizBar(set, set.index - 1)}
       <div class="result ${correct ? 'ok' : 'ng'}">
-        <span class="result-icon" aria-hidden="true">${correct ? '○' : '×'}</span>
-        <div><div class="result-text">${correct ? '正解' : '不正解'}</div>
-        <div class="answer-line">あなた <b>${esc(choice)}</b> ／ 正解 <b>${esc(q.answer)}</b></div></div>
+        <span class="result-text">${correct ? '正解' : '不正解'}</span>
+        <span class="answer-line">あなた <b>${esc(choice)}</b>　正解 <b>${esc(q.answer)}</b></span>
       </div>
       <details class="qrecap">
-        <summary>問題文を見る</summary>
+        <summary>問題をもう一度見る</summary>
         ${qHeader(q, false)}
         <div class="qtext small">${esc(q.question)}</div>
         ${q.image ? `<img class="qimg" src="${esc(q.image)}" alt="問題の図表">` : ''}
       </details>
       ${explanationBody(q, choice)}
       ${await flagButton(q.id)}
-      <div class="sticky-cta"><button class="btn primary" data-act="next">${finished ? '結果を見る' : '次の問題へ'}</button></div>
+      <div class="sticky-cta"><button class="btn primary" data-act="next">${finished ? '結果を見る' : '次へ'}</button></div>
     `, 'explain');
     app.dataset.qid = q.id;
   }
@@ -437,7 +436,7 @@
     if (f) await db.delete('flags', qid);
     else await db.put('flags', { qid, ts: new Date().toISOString() });
     btn.outerHTML = await flagButton(qid);
-    toast(f ? 'フラグを外しました' : 'フラグを付けました');
+    toast(f ? '印を外しました' : '印をつけました');
   }
 
   // ---------- セットの結果 ----------
@@ -451,22 +450,24 @@
     const todayCount = L.dailyCounts(attempts, today, 1)[0].count;
     const streak = L.studyStreak(attempts, today);
     const goal = state.settings.dailyGoal;
+    const msg = pct >= state.settings.targetRate * 100 ? 'いい調子。' : pct >= 50 ? 'おつかれさま。' : '間違えた問題は、明日また出ます。';
     render(`
       <section class="result-hero">
-        <div class="ring" data-p="${pct}"><div class="ring-in"><span class="big" data-id="score">${ok} / ${total}</span><span class="note">正解</span></div></div>
-        <p class="result-msg">${pct >= state.settings.targetRate * 100 ? '目標の正答率を超えました' : 'おつかれさまでした'}</p>
+        <p class="label">今回の結果</p>
+        <div class="ring" data-p="${pct}"><div class="ring-in"><span class="score" data-id="score">${ok} / ${total}</span></div></div>
+        <p class="result-msg">${msg}</p>
       </section>
-      <div class="mini-stats">
-        <div class="card"><span class="note">今日</span><b>${todayCount}</b><span class="note">/ ${goal}問</span></div>
-        <div class="card"><span class="note">連続</span><b>${streak.days}</b><span class="note">日</span></div>
+      <div class="pair">
+        <div class="mini"><span class="label">今日</span><span class="num"><b>${todayCount}</b><small>/${goal}問</small></span></div>
+        <div class="mini"><span class="label">連続</span><span class="num"><b>${streak.days}</b><small>日</small></span></div>
       </div>
-      <ul class="result-list">
+      <ol class="result-list">
         ${set.results.map((r, i) => {
           const q = state.qmap.get(r.qid);
-          return `<li><span class="mark ${r.correct ? 'okc' : 'ngc'}">${r.correct ? '○' : '×'}</span><span>${i + 1}. ${esc(q ? L.categoryLabel(q.category) : '')}</span><span class="note">${esc(q ? sourceText(q) : r.qid)}</span></li>`;
+          return `<li><span class="mark ${r.correct ? 'okc' : 'ngc'}">${r.correct ? '○' : '×'}</span><span class="rl-cat">${esc(q ? L.categoryLabel(q.category) : '')}</span><span class="rl-src">${esc(q ? sourceText(q) : r.qid)}</span></li>`;
         }).join('')}
-      </ul>
-      <button class="btn primary" data-act="start">続けて${SET_SIZE}問</button>
+      </ol>
+      <button class="btn primary" data-act="start">もう${SET_SIZE}問</button>
       <button class="btn secondary" data-act="home">ホームへ</button>
     `, 'result');
   }
@@ -478,26 +479,28 @@
     const weak = rows.filter(r => r.weak);
     const total = attempts.length;
     const ok = attempts.filter(a => a.correct).length;
+    const target = Math.round(state.settings.targetRate * 100);
     render(`
-      ${pageHead('分野別の成績')}
-      <section class="card overall">
-        <span class="note">全体の正答率</span>
-        <span class="big">${total ? percent(ok / total) : '—'}</span>
-        <span class="note">${total ? `${total}問中 ${ok}問正解` : 'まだ解答がありません'}</span>
+      ${pageHead('成績', total ? `${total}問中 ${ok}問 正解` : 'まだ解いていません')}
+      <section class="overall">
+        <span class="label">全体の正答率</span>
+        <span class="num huge"><b>${total ? Math.round(ok / total * 100) : '—'}</b><small>${total ? '%' : ''}</small></span>
       </section>
-      ${weak.length ? `<section class="card weak"><h2 class="card-title">弱点</h2>${weak.map(r => `<div>${esc(r.label)}（${percent(r.rate)}）</div>`).join('')}</section>` : ''}
-      <p class="note">正答率の低い順</p>
+      ${weak.length ? `<section class="card weak"><h2 class="label">苦手な分野</h2>${weak.map(r => `<p class="weak-item">${esc(r.label)}<span>${percent(r.rate)}</span></p>`).join('')}</section>` : ''}
+      <h2 class="label section">分野別（低い順）</h2>
+      <div class="card list">
       ${rows.map(r => `
-        <div class="stat card ${r.weak ? 'is-weak' : ''}">
-          <div class="card-head"><strong>${esc(r.label)}</strong>${r.weak ? '<span class="tag ng">弱点</span>' : ''}</div>
-          <div class="stat-line"><span>正答率 <b>${percent(r.rate)}</b></span><span class="note">解いた数 ${r.count}問</span></div>
-          <div class="meter with-target">
+        <div class="stat ${r.weak ? 'is-weak' : ''}">
+          <div class="stat-line"><strong>${esc(r.label)}</strong><span class="num"><b>${r.rate === null ? '—' : Math.round(r.rate * 100)}</b><small>${r.rate === null ? '' : '%'}</small></span></div>
+          <div class="meter">
             <div class="meter-fill ${r.rate !== null && r.rate >= state.settings.targetRate ? 'done' : ''}" data-w="${r.rate === null ? 0 : Math.round(r.rate * 100)}"></div>
-            <div class="target-mark" data-left="${Math.round(state.settings.targetRate * 100)}"></div>
+            <div class="target-mark" data-left="${target}"></div>
           </div>
+          <p class="note">${r.count}問 解答${r.weak ? '　・　苦手' : ''}</p>
         </div>
       `).join('')}
-      <p class="note">縦線は目標の正答率（${Math.round(state.settings.targetRate * 100)}%）</p>
+      </div>
+      <p class="note">オレンジの線が目標（${target}%）</p>
     `, 'stats');
   }
 
@@ -505,15 +508,17 @@
   async function showFlags() {
     const flags = (await db.getAll('flags')).sort((a, b) => (a.ts < b.ts ? 1 : -1));
     render(`
-      ${pageHead('フラグを付けた問題')}
-      ${flags.length ? '' : '<div class="card empty">フラグを付けた問題はありません。<br><span class="note">解説画面の「解説が怪しい」で付けられます。</span></div>'}
+      ${pageHead('フラグ', '解説があやしいと思った問題')}
+      ${flags.length ? '' : '<div class="card empty">まだありません。<br><span class="note">解説画面の「解説があやしい」で追加できます。</span></div>'}
+      <div class="${flags.length ? 'card list' : ''}">
       ${flags.map(f => {
         const q = state.qmap.get(f.qid);
         return `<button class="listitem" data-act="flagdetail" data-qid="${esc(f.qid)}">
           <span class="li-src">${esc(q ? sourceText(q) : f.qid)}</span>
-          <span class="li-text">${esc(q ? q.question.slice(0, 60) : '（この問題はデータにありません）')}${q && q.question.length > 60 ? '…' : ''}</span>
+          <span class="li-text">${esc(q ? q.question.slice(0, 60) : '（この問題はもうありません）')}${q && q.question.length > 60 ? '…' : ''}</span>
         </button>`;
       }).join('')}
+      </div>
     `, 'flags');
   }
 
@@ -521,8 +526,8 @@
     const q = state.qmap.get(qid);
     if (!q) { showFlags(); return; }
     render(`
-      <div class="pagehead"><button class="back" data-act="flags">‹ 一覧へ</button></div>
-      <article class="qcard">
+      <div class="pagehead"><button class="back" data-act="flags">← 一覧</button></div>
+      <article class="qbody">
         ${qHeader(q, false)}
         <div class="qtext">${esc(q.question)}</div>
         ${q.image ? `<img class="qimg" src="${esc(q.image)}" alt="問題の図表">` : ''}
@@ -585,32 +590,31 @@
 
   async function showData(message) {
     const data = await buildFiles();
-    const persistText = state.persisted === true ? '有効（自動では消されません）'
-      : state.persisted === false ? '無効（ホーム画面から起動すると有効になりやすくなります）' : '確認できません';
+    const persistText = state.persisted === true ? 'オン'
+      : state.persisted === false ? 'オフ（ホーム画面から開くとオンになりやすい）' : '不明';
     render(`
-      ${pageHead('データ')}
-      ${message ? `<p class="card notice">${esc(message)}</p>` : ''}
-      <div class="mini-stats three">
-        <div class="card"><span class="note">解答の記録</span><b>${data.attempts.length}</b></div>
-        <div class="card"><span class="note">復習待ち</span><b>${data.review.length}</b></div>
-        <div class="card"><span class="note">フラグ</span><b>${data.flags.length}</b></div>
+      ${pageHead('データ', '記録はこの端末の中だけに保存しています')}
+      ${message ? `<p class="notice">${esc(message)}</p>` : ''}
+      <div class="trio">
+        <div class="mini"><span class="label">解答</span><span class="num"><b>${data.attempts.length}</b></span></div>
+        <div class="mini"><span class="label">復習待ち</span><span class="num"><b>${data.review.length}</b></span></div>
+        <div class="mini"><span class="label">フラグ</span><span class="num"><b>${data.flags.length}</b></span></div>
+      </div>
+      <div class="card list">
+        <div class="action">
+          <div><h2 class="label">ログを書き出す</h2><p class="note">全部の解答記録をCSVとJSONで。Claudeに分析してもらう用。</p></div>
+          <button class="btn primary small" data-act="exportlog" ${data.attempts.length ? '' : 'disabled'}>書き出す</button>
+        </div>
+        <div class="action">
+          <div><h2 class="label">バックアップ</h2><p class="note">記録・フラグ・設定をまるごと1ファイルに。「ファイル」アプリに置いておくと安心。</p></div>
+          <button class="btn secondary small" data-act="backup">保存</button>
+        </div>
+        <div class="action">
+          <div><h2 class="label">復元</h2><p class="note">バックアップから戻します。今のデータは上書きされます。</p></div>
+          <label class="btn secondary small filebtn">選ぶ<input type="file" accept=".json,application/json" data-act="restore" hidden></label>
+        </div>
       </div>
       <p class="note">保存の保護：${persistText}</p>
-      <section class="card">
-        <h2 class="card-title">ログを書き出す</h2>
-        <p class="note">全解答の記録を CSV と JSON で保存します。Claudeに渡して分析する用です。</p>
-        <button class="btn primary" data-act="exportlog" ${data.attempts.length ? '' : 'disabled'}>ログを書き出す</button>
-      </section>
-      <section class="card">
-        <h2 class="card-title">バックアップ</h2>
-        <p class="note">記録・フラグ・設定をすべて1つのファイルに保存します。「ファイル」アプリなどに保存してください。</p>
-        <button class="btn secondary" data-act="backup">バックアップを保存</button>
-      </section>
-      <section class="card">
-        <h2 class="card-title">復元</h2>
-        <p class="note">バックアップファイルを読み込みます。今のデータは置き換わります。</p>
-        <label class="btn secondary filebtn">バックアップから復元<input type="file" accept=".json,application/json" data-act="restore" hidden></label>
-      </section>
     `, 'data');
   }
 
@@ -619,7 +623,7 @@
   async function restoreFromText(text, skipConfirm) {
     if (text.length > MAX_BACKUP_BYTES) throw new Error('ファイルが大きすぎます');
     let parsed;
-    try { parsed = JSON.parse(text); } catch (e) { throw new Error('ファイルを読み込めませんでした（JSONではありません）'); }
+    try { parsed = JSON.parse(text); } catch (e) { throw new Error('読み込めませんでした（JSONではないようです）'); }
     if (!parsed || parsed.format !== 'shienshi-a2-backup' || !parsed.data) {
       throw new Error('このアプリのバックアップファイルではありません');
     }
@@ -627,7 +631,7 @@
     const d = L.sanitizeBackup(parsed.data);
     const n = d.attempts.length;
     const when = parsed.exportedAt ? L.fmtDateTime(parsed.exportedAt) : '日時不明';
-    if (!skipConfirm && !confirm(`${when} のバックアップ（解答 ${n} 件）で、今のデータを置き換えます。よろしいですか？`)) return false;
+    if (!skipConfirm && !confirm(`${when} のバックアップ（解答${n}件）で上書きします。いいですか？`)) return false;
     await db.replaceAll(d);
     await loadSettings();
     return true;
@@ -691,11 +695,11 @@
       await db.open();
       await loadSettings();
       const res = await fetch('data/questions.json', { cache: 'no-cache' });
-      if (!res.ok) throw new Error('問題データを読み込めませんでした（' + res.status + '）');
+      if (!res.ok) throw new Error('問題を読み込めませんでした（' + res.status + '）');
       state.questions = await res.json();
       state.qmap = new Map(state.questions.map(q => [q.id, q]));
     } catch (e) {
-      render(`<h1>起動できませんでした</h1><p>${esc(e.message)}</p><button class="btn" data-act="reload">再読み込み</button>`, 'error');
+      render(`<h1>うまく起動できませんでした</h1><p>${esc(e.message)}</p><button class="btn primary" data-act="reload">もう一度</button>`, 'error');
       return;
     }
     await showHome();
