@@ -135,7 +135,9 @@
   const CSV_HEADER = ['日時', '問題ID', '分類', '選んだ肢', '正誤', '秒数', '挑戦回数', 'セット状態', '復習として出題'];
 
   function csvCell(v) {
-    const s = String(v ?? '');
+    let s = String(v ?? '');
+    // 表計算ソフトで開いたときに数式として実行されないようにする
+    if (typeof v === 'string' && /^[=+\-@\t\r]/.test(s)) s = "'" + s;
     return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
   }
 
@@ -155,9 +157,88 @@
     return fmtDate(d).replace(/-/g, '') + '-' + pad(d.getHours()) + pad(d.getMinutes());
   }
 
+  // ---------- バックアップの検査 ----------
+  // 決まった形・型・長さのデータだけを通し、余計な項目は捨てる。1件でもおかしければ全体を断る
+  const MAX_ROWS = 200000;
+
+  function bad(where) { throw new Error('バックアップの中身が正しくありません（' + where + '）'); }
+  function str(v, where, max) {
+    if (typeof v !== 'string' || v.length > (max || 100)) bad(where);
+    return v;
+  }
+  function optStr(v, where, max) { return v === undefined || v === null ? undefined : str(v, where, max); }
+  function int(v, where, min, max) {
+    if (!Number.isInteger(v) || v < min || v > max) bad(where);
+    return v;
+  }
+  function bool(v, where) { if (typeof v !== 'boolean') bad(where); return v; }
+  function isoTime(v, where) {
+    str(v, where, 40);
+    if (Number.isNaN(Date.parse(v))) bad(where);
+    return v;
+  }
+  function arr(v, where) {
+    if (v === undefined) return [];
+    if (!Array.isArray(v) || v.length > MAX_ROWS) bad(where);
+    return v;
+  }
+  function obj(v, where) { if (!v || typeof v !== 'object' || Array.isArray(v)) bad(where); return v; }
+
+  const SET_STATUSES = ['active', 'done', 'abandoned'];
+
+  function sanitizeBackup(data) {
+    obj(data, 'data');
+    const attempts = arr(data.attempts, 'attempts').map((a, i) => {
+      const w = 'attempts ' + (i + 1) + '件目';
+      obj(a, w);
+      const out = {
+        ts: isoTime(a.ts, w), qid: str(a.qid, w), category: str(a.category, w, 20), chosen: str(a.chosen, w, 5),
+        correct: bool(a.correct, w), attemptNo: int(a.attemptNo, w, 1, 1e6), setId: str(a.setId, w),
+        isReview: a.isReview === undefined ? false : bool(a.isReview, w),
+      };
+      if (typeof a.seconds !== 'number' || !Number.isFinite(a.seconds) || a.seconds < 0 || a.seconds > 1e7) bad(w);
+      out.seconds = a.seconds;
+      if (a.id !== undefined) out.id = int(a.id, w, 1, Number.MAX_SAFE_INTEGER);
+      return out;
+    });
+    const sets = arr(data.sets, 'sets').map((s, i) => {
+      const w = 'sets ' + (i + 1) + '件目';
+      obj(s, w);
+      const qids = arr(s.qids, w).map(q => str(q, w));
+      if (qids.length > 1000) bad(w);
+      if (!SET_STATUSES.includes(s.status)) bad(w);
+      return {
+        id: str(s.id, w), qids, index: int(s.index, w, 0, qids.length),
+        results: arr(s.results, w).map(r => { obj(r, w); return { qid: str(r.qid, w), correct: bool(r.correct, w) }; }),
+        startedAt: isoTime(s.startedAt, w), endedAt: s.endedAt === undefined ? undefined : isoTime(s.endedAt, w),
+        status: s.status,
+      };
+    });
+    const review = arr(data.review, 'review').map((r, i) => {
+      const w = 'review ' + (i + 1) + '件目';
+      obj(r, w);
+      if (typeof r.due !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(r.due)) bad(w);
+      return { qid: str(r.qid, w), stage: int(r.stage, w, 0, INTERVALS.length - 1), due: r.due, streak: int(r.streak, w, 0, REMOVE_AFTER_STREAK) };
+    });
+    const flags = arr(data.flags, 'flags').map((f, i) => {
+      const w = 'flags ' + (i + 1) + '件目';
+      obj(f, w);
+      return { qid: str(f.qid, w), ts: isoTime(f.ts, w) };
+    });
+    const meta = arr(data.meta, 'meta').map((m, i) => {
+      const w = 'meta ' + (i + 1) + '件目';
+      obj(m, w);
+      const v = m.value;
+      if (!(v === null || typeof v === 'boolean' || (typeof v === 'number' && Number.isFinite(v)) || (typeof v === 'string' && v.length <= 1000))) bad(w);
+      return { key: str(m.key, w), value: v };
+    });
+    sets.forEach(s => { if (s.endedAt === undefined) delete s.endedAt; });
+    return { attempts, sets, review, flags, meta };
+  }
+
   g.A2Logic = {
     CATEGORIES, INTERVALS, REMOVE_AFTER_STREAK,
     today, addDays, categoryLabel, updateReview, selectSet, computeStats,
-    buildLogRows, toCSV, fmtDateTime, fileStamp, shuffle,
+    buildLogRows, toCSV, fmtDateTime, fileStamp, shuffle, sanitizeBackup,
   };
 })(typeof window !== 'undefined' ? window : globalThis);

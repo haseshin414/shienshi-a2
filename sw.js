@@ -1,5 +1,5 @@
 // オフライン対応。アプリや問題データを更新したら VERSION を変える
-const VERSION = '2026-12-05-1';
+const VERSION = '2026-12-05-2';
 const CACHE = 'a2-' + VERSION;
 const SHELL = [
   './',
@@ -52,7 +52,7 @@ async function cacheFirst(req) {
   const hit = await cache.match(req, { ignoreSearch: true });
   if (hit) return hit;
   const res = await fetch(req);
-  if (res.ok) cache.put(req, res.clone());
+  if (res.ok && res.type === 'basic') cache.put(req, res.clone());
   return res;
 }
 
@@ -64,7 +64,7 @@ async function networkFirst(req) {
       fetch(req),
       new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 4000)),
     ]);
-    if (res.ok) cache.put(req, res.clone());
+    if (res.ok && res.type === 'basic') cache.put(req, res.clone());
     return res;
   } catch (e) {
     const hit = await cache.match(req, { ignoreSearch: true })

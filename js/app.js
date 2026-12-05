@@ -270,10 +270,12 @@
         <div class="stat ${r.weak ? 'is-weak' : ''}">
           <div class="stat-head"><strong>${esc(r.label)}</strong>${r.weak ? '<span class="tag ng">弱点</span>' : ''}</div>
           <div>正答率 <strong>${percent(r.rate)}</strong>　解いた数 ${r.count}問</div>
-          <div class="track"><div class="fill" style="width:${r.rate === null ? 0 : Math.round(r.rate * 100)}%"></div></div>
+          <div class="track"><div class="fill" data-w="${r.rate === null ? 0 : Math.round(r.rate * 100)}"></div></div>
         </div>
       `).join('')}
     `, 'stats');
+    // CSPでstyle属性を禁止しているので、棒の長さはJSで設定する
+    app.querySelectorAll('.fill[data-w]').forEach(el => { el.style.width = el.dataset.w + '%'; });
   }
 
   // ---------- フラグ一覧 ----------
@@ -382,14 +384,18 @@
     `, 'data');
   }
 
+  const MAX_BACKUP_BYTES = 30 * 1024 * 1024;
+
   async function restoreFromText(text, skipConfirm) {
+    if (text.length > MAX_BACKUP_BYTES) throw new Error('ファイルが大きすぎます');
     let parsed;
     try { parsed = JSON.parse(text); } catch (e) { throw new Error('ファイルを読み込めませんでした（JSONではありません）'); }
     if (!parsed || parsed.format !== 'shienshi-a2-backup' || !parsed.data) {
       throw new Error('このアプリのバックアップファイルではありません');
     }
-    const d = parsed.data;
-    const n = (d.attempts || []).length;
+    // 中身を1件ずつ検査し、決まった項目だけを取り出す（不正なデータは丸ごと断る）
+    const d = L.sanitizeBackup(parsed.data);
+    const n = d.attempts.length;
     const when = parsed.exportedAt ? L.fmtDateTime(parsed.exportedAt) : '日時不明';
     if (!skipConfirm && !confirm(`${when} のバックアップ（解答 ${n} 件）で、今のデータを置き換えます。よろしいですか？`)) return false;
     await db.replaceAll(d);
@@ -401,6 +407,7 @@
     input.value = '';
     if (!file) return;
     try {
+      if (file.size > MAX_BACKUP_BYTES) throw new Error('ファイルが大きすぎます');
       const done = await restoreFromText(await file.text());
       if (done) await showData('復元しました。');
     } catch (e) {
@@ -415,7 +422,8 @@
     const el = e.target.closest('[data-act]');
     if (!el || el.tagName === 'INPUT') return;
     const act = el.dataset.act;
-    if (act === 'home') showHome();
+    if (act === 'reload') location.reload();
+    else if (act === 'home') showHome();
     else if (act === 'start') startNewSet();
     else if (act === 'resume') resumeSet();
     else if (act === 'next') (state.last && state.last.finished ? showResult() : showQuestion());
@@ -443,7 +451,7 @@
       state.questions = await res.json();
       state.qmap = new Map(state.questions.map(q => [q.id, q]));
     } catch (e) {
-      render(`<h1>起動できませんでした</h1><p>${esc(e.message)}</p><button class="btn" onclick="location.reload()">再読み込み</button>`, 'error');
+      render(`<h1>起動できませんでした</h1><p>${esc(e.message)}</p><button class="btn" data-act="reload">再読み込み</button>`, 'error');
       return;
     }
     await showHome();
@@ -453,5 +461,11 @@
   }
 
   if (TEST_MODE) window.__a2 = { state, db, restoreFromText, buildFiles };
+
+  // 他のサイトに埋め込まれて操作されるのを防ぐ（確認用の画面だけは例外。別のデータベースを使う）
+  if (window.top !== window.self && !TEST_MODE) {
+    app.textContent = 'このアプリは埋め込み表示では使えません。';
+    return;
+  }
   init();
 })();
