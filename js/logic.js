@@ -254,6 +254,7 @@
       if (typeof a.seconds !== 'number' || !Number.isFinite(a.seconds) || a.seconds < 0 || a.seconds > 1e7) bad(w);
       out.seconds = a.seconds;
       if (a.id !== undefined) out.id = int(a.id, w, 1, Number.MAX_SAFE_INTEGER);
+      if (a.mode !== undefined) { if (a.mode !== 'mock') bad(w); out.mode = 'mock'; }
       return out;
     });
     const sets = arr(data.sets, 'sets').map((s, i) => {
@@ -262,12 +263,24 @@
       const qids = arr(s.qids, w).map(q => str(q, w));
       if (qids.length > 1000) bad(w);
       if (!SET_STATUSES.includes(s.status)) bad(w);
-      return {
+      const out = {
         id: str(s.id, w), qids, index: int(s.index, w, 0, qids.length),
         results: arr(s.results, w).map(r => { obj(r, w); return { qid: str(r.qid, w), correct: bool(r.correct, w) }; }),
         startedAt: isoTime(s.startedAt, w), endedAt: s.endedAt === undefined ? undefined : isoTime(s.endedAt, w),
         status: s.status,
       };
+      // 模試の項目（古いバックアップには無い）
+      if (s.kind !== undefined) { if (s.kind !== 'mock') bad(w); out.kind = 'mock'; }
+      if (s.deadline !== undefined) out.deadline = isoTime(s.deadline, w);
+      if (s.answers !== undefined) {
+        const keys = Object.keys(obj(s.answers, w));
+        if (keys.length > 1000) bad(w);
+        out.answers = {};
+        keys.forEach(k => { if (k === '__proto__') bad(w); out.answers[str(k, w)] = str(s.answers[k], w, 5); });
+      }
+      if (s.score !== undefined) out.score = int(s.score, w, 0, 100);
+      if (s.correctCount !== undefined) out.correctCount = int(s.correctCount, w, 0, qids.length);
+      return out;
     });
     const review = arr(data.review, 'review').map((r, i) => {
       const w = 'review ' + (i + 1) + '件目';
@@ -291,7 +304,115 @@
     return { attempts, sets, review, flags, meta };
   }
 
+  // ---------- 模試 ----------
+  const MOCK_SIZE = 25;
+  const MOCK_MINUTES = 40;
+
+  // 収録数の比率で size 問を分野に配る（最大剰余法）。剰余が同じなら収録数の多い分野から
+  function allocateByShare(counts, size) {
+    const keys = Object.keys(counts);
+    const total = keys.reduce((s, k) => s + counts[k], 0);
+    const n = Math.min(size, total);
+    const out = {};
+    if (!n) { keys.forEach(k => { out[k] = 0; }); return out; }
+    const rows = keys.map(k => {
+      const exact = counts[k] * n / total;
+      return { k, base: Math.min(Math.floor(exact), counts[k]), rem: exact - Math.floor(exact), cap: counts[k] };
+    });
+    let left = n - rows.reduce((s, r) => s + r.base, 0);
+    rows.slice().sort((a, b) => b.rem - a.rem || b.cap - a.cap).forEach(r => {
+      if (left > 0 && r.base < r.cap) { r.base++; left--; }
+    });
+    rows.forEach(r => { out[r.k] = r.base; });
+    return out;
+  }
+
+  // 分野ごとに配分の数だけ、解いた回数の少ない順（同数はランダム）に選び、全体を混ぜる
+  function selectMock(questions, timesById, size, rand) {
+    rand = rand || Math.random;
+    const byCat = new Map();
+    questions.forEach(q => {
+      if (!byCat.has(q.category)) byCat.set(q.category, []);
+      byCat.get(q.category).push(q.id);
+    });
+    const counts = {};
+    byCat.forEach((ids, c) => { counts[c] = ids.length; });
+    const alloc = allocateByShare(counts, size);
+    const picked = [];
+    byCat.forEach((ids, c) => {
+      const order = shuffle(ids, rand).sort((a, b) => (timesById.get(a) || 0) - (timesById.get(b) || 0));
+      picked.push(...order.slice(0, alloc[c]));
+    });
+    return shuffle(picked, rand);
+  }
+
+  function gradeMock(qids, answers, qmap) {
+    const results = qids.map(qid => {
+      const q = qmap.get(qid);
+      const chosen = answers && Object.prototype.hasOwnProperty.call(answers, qid) ? answers[qid] : null;
+      return { qid, chosen, correct: !!(q && chosen !== null && chosen === q.answer) };
+    });
+    const correctCount = results.filter(r => r.correct).length;
+    const byKey = new Map(CATEGORIES.map(c => [c.key, { key: c.key, label: c.label, correct: 0, total: 0 }]));
+    results.forEach(r => {
+      const q = qmap.get(r.qid);
+      const row = q && byKey.get(q.category);
+      if (!row) return;
+      row.total++;
+      if (r.correct) row.correct++;
+    });
+    return {
+      correctCount,
+      score: qids.length ? Math.round(correctCount / qids.length * 100) : 0,
+      results,
+      byCategory: [...byKey.values()].filter(r => r.total > 0),
+    };
+  }
+
+  function mockVerdict(score) {
+    if (score >= 80) return { key: 'ready', label: '合格圏' };
+    if (score >= 60) return { key: 'pass', label: '合格ライン' };
+    return { key: 'short', label: 'あと一歩' };
+  }
+
+  function mockHistory(sets) {
+    return sets
+      .filter(s => s.kind === 'mock' && s.status === 'done' && typeof s.score === 'number')
+      .sort((a, b) => (a.endedAt < b.endedAt ? -1 : a.endedAt > b.endedAt ? 1 : 0));
+  }
+
+  function mockSummary(history) {
+    const scores = history.map(h => h.score);
+    const count = scores.length;
+    if (!count) return { count: 0, latest: null, best: null, prevBest: null, diff: null, isNewBest: false, scores };
+    const latest = scores[count - 1];
+    const prev = scores.slice(0, -1);
+    const prevBest = prev.length ? Math.max(...prev) : null;
+    return {
+      count, latest,
+      best: Math.max(...scores),
+      prevBest,
+      diff: prev.length ? latest - prev[prev.length - 1] : null,
+      isNewBest: prevBest !== null && latest > prevBest,
+      scores,
+    };
+  }
+
+  // 直近3回がすべて80点以上なら合格圏
+  function mockReadiness(history) {
+    const last = history.slice(-3);
+    const hits = last.filter(h => h.score >= 80).length;
+    const state = last.length < 3 ? 'few' : hits === 3 ? 'ready' : 'notyet';
+    return { state, done: last.length, hits };
+  }
+
+  function remainingMs(deadlineIso, nowMs) {
+    return Math.max(0, Date.parse(deadlineIso) - nowMs);
+  }
+
   g.A2Logic = {
+    MOCK_SIZE, MOCK_MINUTES, allocateByShare, selectMock, gradeMock, mockVerdict,
+    mockHistory, mockSummary, mockReadiness, remainingMs,
     CATEGORIES, INTERVALS, REMOVE_AFTER_STREAK,
     today, addDays, categoryLabel, updateReview, selectSet, computeStats,
     buildLogRows, toCSV, fmtDateTime, fileStamp, shuffle, sanitizeBackup,
