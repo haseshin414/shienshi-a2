@@ -70,6 +70,29 @@
       });
     }
 
+    // 模試を始める：セットを保存し、途中の模試として印を付ける
+    startMock(set) {
+      return this.run(['sets', 'meta'], 'readwrite', tx => {
+        tx.objectStore('sets').put(set);
+        tx.objectStore('meta').put({ key: 'activeMockId', value: set.id });
+      });
+    }
+
+    // 模試の採点結果を、記録・セット・復習キューまとめて保存する
+    finishMock(set, attempts, reviewUpdates) {
+      return this.run(['attempts', 'sets', 'review', 'meta'], 'readwrite', tx => {
+        const at = tx.objectStore('attempts');
+        attempts.forEach(a => at.add(a));
+        tx.objectStore('sets').put(set);
+        const rv = tx.objectStore('review');
+        reviewUpdates.forEach(u => {
+          if (u.action === 'put') rv.put(u.entry);
+          if (u.action === 'delete') rv.delete(u.qid);
+        });
+        tx.objectStore('meta').delete('activeMockId');
+      });
+    }
+
     async exportAll() {
       const data = {};
       for (const s of STORES) data[s] = await this.getAll(s);
