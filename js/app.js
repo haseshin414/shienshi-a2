@@ -179,7 +179,7 @@
 
   async function showHome() {
     const today = L.today();
-    const [reviews, active, attempts, activeMock] = await Promise.all([db.getAll('review'), getActiveSet(), db.getAll('attempts'), getActiveMock()]);
+    const [reviews, active, attempts, activeMock, sets] = await Promise.all([db.getAll('review'), getActiveSet(), db.getAll('attempts'), getActiveMock(), db.getAll('sets')]);
     const due = reviews.filter(r => r.due <= today && state.qmap.has(r.qid)).length;
     const s = state.settings;
     const streak = L.studyStreak(attempts, today);
@@ -220,6 +220,7 @@
         </div>
 
         <aside class="col-side">
+          ${mockCard(sets)}
           <section class="card stat-card">
             <div class="stat-top"><h2 class="label">今日</h2><span class="num"><b data-id="today">${todayCount}</b><small>/${s.dailyGoal}問</small></span></div>
             <div class="meter"><div class="meter-fill ${goalPct >= 100 ? 'done' : ''}" data-w="${goalPct}"></div></div>
@@ -479,6 +480,7 @@
   // ---------- 分野別の成績 ----------
   async function showStats() {
     const attempts = await db.getAll('attempts');
+    const mockSets = await db.getAll('sets');
     const rows = L.computeStats(attempts);
     const weak = rows.filter(r => r.weak);
     const total = attempts.length;
@@ -486,6 +488,7 @@
     const target = Math.round(state.settings.targetRate * 100);
     render(`
       ${pageHead('成績', total ? `${total}問中 ${ok}問 正解` : 'まだ解いていません')}
+      ${mockStats(mockSets)}
       <section class="overall">
         <span class="label">全体の正答率</span>
         <span class="num huge"><b>${total ? Math.round(ok / total * 100) : '—'}</b><small>${total ? '%' : ''}</small></span>
@@ -664,6 +667,45 @@
   function fmtRemain(ms) {
     const s = Math.ceil(ms / 1000);
     return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
+  }
+
+  function readinessText(r) {
+    if (r.state === 'ready') return '合格圏';
+    if (r.state === 'few') return `模試 ${r.done}/3回`;
+    return `合格圏まで：直近3回で80点以上が ${r.hits}回`;
+  }
+
+  // ホーム右側の「模試」カード
+  function mockCard(sets) {
+    const history = L.mockHistory(sets);
+    const sum = L.mockSummary(history);
+    if (!sum.count) {
+      return `<section class="card stat-card" data-id="mockcard"><h2 class="label">模試</h2><p class="note">まだ受けていません。本番と同じ${L.MOCK_SIZE}問・${L.MOCK_MINUTES}分で、今の点数が分かります。</p></section>`;
+    }
+    const r = L.mockReadiness(history);
+    return `<section class="card stat-card" data-id="mockcard">
+      <div class="stat-top"><h2 class="label">模試<small>前回</small></h2><span class="num"><b>${sum.latest}</b><small>点</small></span></div>
+      <div class="meter"><div class="meter-fill ${sum.latest >= 80 ? 'done' : ''}" data-w="${sum.latest}"></div><div class="target-mark" data-left="80"></div></div>
+      <p class="note">自己ベスト ${sum.best}点　・　<span class="${r.state === 'ready' ? 'is-ready-text' : ''}">${esc(readinessText(r))}</span></p>
+    </section>`;
+  }
+
+  // 成績画面の「模試」区画：点数の推移（直近10回）
+  function mockStats(sets) {
+    const history = L.mockHistory(sets);
+    const sum = L.mockSummary(history);
+    if (!sum.count) return `<section class="card" data-id="mockstats"><h2 class="label">模試</h2><p class="note">模試を受けると、ここに点数の推移が出ます。</p></section>`;
+    const r = L.mockReadiness(history);
+    const recent = history.slice(-10);
+    return `<section class="card" data-id="mockstats">
+      <div class="stat-top"><h2 class="label">模試<small>${sum.count}回</small></h2><span class="num"><small>自己ベスト</small> <b>${sum.best}</b><small>点</small></span></div>
+      <div class="mock-chart">
+        <div class="mock-line is-80" data-h="80"><span>80</span></div>
+        <div class="mock-line is-60" data-h="60"><span>60</span></div>
+        ${recent.map(h => `<div class="mock-col"><span class="mock-n">${h.score}</span><div class="mock-bar ${h.score >= 80 ? 'is-ready' : ''}" data-h="${h.score}"></div></div>`).join('')}
+      </div>
+      <p class="note">${esc(readinessText(r))}　（直近3回すべて80点以上で合格圏）</p>
+    </section>`;
   }
 
   async function getActiveMock() {
