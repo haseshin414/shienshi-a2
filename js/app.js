@@ -817,7 +817,62 @@
   }
 
   async function showMockResult(set) {
-    render(`<p data-id="mockscore">${set.score}</p><button class="btn secondary" data-act="home">ホームへ</button>`, 'mockresult');
+    state.mock = set;
+    const g = L.gradeMock(set.qids, set.answers || {}, state.qmap);
+    const score = typeof set.score === 'number' ? set.score : g.score;
+    const verdict = L.mockVerdict(score);
+    // この回までの記録で、自己ベストと前回との差を出す
+    const history = L.mockHistory(await db.getAll('sets')).filter(h => h.endedAt <= set.endedAt);
+    const sum = L.mockSummary(history);
+    let bestLine;
+    if (sum.count <= 1) bestLine = '<p class="mock-best" data-id="firstmock">はじめての模試</p>';
+    else if (sum.isNewBest) bestLine = `<p class="mock-best is-new" data-id="newbest">自己ベスト更新<small>これまで ${sum.prevBest}点</small></p>`;
+    else bestLine = `<p class="mock-best">自己ベスト ${sum.best}点</p>`;
+    const diffText = sum.diff === null ? '' : (sum.diff > 0 ? '+' : sum.diff < 0 ? '-' : '±') + Math.abs(sum.diff) + '点';
+    render(`
+      <section class="result-hero">
+        <p class="label">模試の結果</p>
+        <div class="ring" data-p="${score}"><div class="ring-in"><span class="score" data-id="mockscore">${score}<small>点</small></span></div></div>
+        <p class="verdict is-${verdict.key}" data-id="verdict">${esc(verdict.label)}</p>
+        <p class="note">${g.correctCount} / ${set.qids.length}問 正解${diffText ? `　・　前回から <b data-id="diff">${diffText}</b>` : ''}</p>
+        ${bestLine}
+      </section>
+      <h2 class="label section">分野別</h2>
+      <ul class="card list mock-cats">
+        ${g.byCategory.map(c => `<li><span>${esc(c.label)}</span><span class="num"><b>${c.correct}</b><small>/${c.total}</small></span></li>`).join('')}
+      </ul>
+      <h2 class="label section">1問ずつ（押すと解説）</h2>
+      <ol class="result-list mock-list">
+        ${g.results.map(r => {
+          const q = state.qmap.get(r.qid);
+          const mark = r.correct ? '<span class="mark okc">○</span>' : r.chosen === null ? '<span class="mark ngc">－</span>' : '<span class="mark ngc">×</span>';
+          return `<li><button class="rl-btn" data-act="mockreview" data-qid="${esc(r.qid)}">${mark}<span class="rl-cat">${esc(q ? L.categoryLabel(q.category) : '')}</span><span class="rl-src">${esc(q ? sourceText(q) : r.qid)}</span></button></li>`;
+        }).join('')}
+      </ol>
+      <button class="btn primary" data-act="home">ホームへ</button>
+    `, 'mockresult');
+  }
+
+  function showMockReview(qid) {
+    const set = state.mock;
+    const q = state.qmap.get(qid);
+    if (!set || !q) return;
+    const chosen = set.answers && Object.prototype.hasOwnProperty.call(set.answers, qid) ? set.answers[qid] : null;
+    const correct = chosen === q.answer;
+    render(`
+      <div class="pagehead"><button class="back" data-act="mockback">← 結果へ</button></div>
+      <div class="result ${correct ? 'ok' : 'ng'}">
+        <span class="result-text">${correct ? '正解' : chosen === null ? '未回答' : '不正解'}</span>
+        <span class="answer-line">あなた <b>${esc(chosen === null ? '－' : chosen)}</b>　正解 <b>${esc(q.answer)}</b></span>
+      </div>
+      <article class="qbody">
+        ${qHeader(q, false)}
+        <div class="qtext small">${esc(q.question)}</div>
+        ${q.image ? `<img class="qimg" src="${esc(q.image)}" alt="問題の図表">` : ''}
+      </article>
+      ${explanationBody(q, chosen)}
+    `, 'mockreview');
+    app.dataset.qid = q.id;
   }
 
   // ---------- 操作の受け付け ----------
@@ -838,6 +893,8 @@
     else if (act === 'mockgo') mockGo(Number(el.dataset.i));
     else if (act === 'mocksubmit') submitMock('button');
     else if (act === 'mockquit') submitMock('quit');
+    else if (act === 'mockreview') showMockReview(el.dataset.qid);
+    else if (act === 'mockback') { if (state.mock) showMockResult(state.mock); else showHome(); }
     else if (act === 'next') (state.last && state.last.finished ? showResult() : showQuestion());
     else if (act === 'flag') toggleFlag(el);
     else if (act === 'stats') showStats();

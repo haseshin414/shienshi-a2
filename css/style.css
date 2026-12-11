@@ -497,3 +497,13 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round
 .mockgrid button.is-done { background: var(--ink); border-color: var(--ink); color: var(--paper); }
 .mockgrid button.is-cur { border-color: var(--signal); box-shadow: 0 0 0 2px var(--signal-soft); color: var(--ink); }
 .mockgrid button.is-done.is-cur { color: var(--paper); }
+.verdict { margin-top: 16px; font-size: 24px; font-weight: 800; letter-spacing: .06em; }
+.verdict.is-ready { color: var(--signal); }
+.verdict.is-short { color: var(--sub); }
+.mock-best { display: inline-block; margin: 10px 0 0; padding: 6px 14px; border-radius: 99px; background: var(--card); border: 1px solid var(--line); font-weight: 700; }
+.mock-best.is-new { background: var(--signal); border-color: var(--signal); color: #fff; }
+.mock-best small { margin-left: 8px; font-weight: 500; opacity: .85; }
+.mock-cats { list-style: none; margin: 0; padding: 0 20px; }
+.mock-cats li { display: flex; justify-content: space-between; align-items: baseline; padding: 12px 0; }
+.mock-list li { padding: 0; }
+.rl-btn { display: flex; align-items: center; gap: 12px; width: 100%; padding: 11px 0; border: 0; background: none; font: inherit; color: inherit; text-align: left; }
