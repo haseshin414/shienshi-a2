@@ -473,3 +473,27 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }
 }
+
+/* ---------- 模試 ---------- */
+.mock-cta small { display: block; font-size: 13px; font-weight: 500; color: var(--sub); }
+.mockbar { justify-content: space-between; }
+.remain { flex: 1; text-align: center; font-size: 22px; font-weight: 800; font-variant-numeric: tabular-nums; letter-spacing: .04em; }
+.remain.is-low { color: var(--signal); }
+.mocknav { display: flex; gap: 10px; margin-top: 14px; }
+.mocknav .btn { flex: 1; margin: 0; }
+.mocknav .btn:disabled { opacity: .35; }
+.mockgrid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin-top: 16px; }
+.mockgrid button {
+  min-height: 40px;
+  border: 1.5px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--card);
+  color: var(--faint);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.mockgrid button.is-done { background: var(--ink); border-color: var(--ink); color: var(--paper); }
+.mockgrid button.is-cur { border-color: var(--signal); box-shadow: 0 0 0 2px var(--signal-soft); color: var(--ink); }
+.mockgrid button.is-done.is-cur { color: var(--paper); }

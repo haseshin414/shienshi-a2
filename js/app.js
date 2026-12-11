@@ -24,6 +24,7 @@
     persisted: null,
     files: null,
     settings: { ...DEFAULT_SETTINGS },
+    mock: null,
   };
 
   // ---------- 共通 ----------
@@ -178,7 +179,7 @@
 
   async function showHome() {
     const today = L.today();
-    const [reviews, active, attempts] = await Promise.all([db.getAll('review'), getActiveSet(), db.getAll('attempts')]);
+    const [reviews, active, attempts, activeMock] = await Promise.all([db.getAll('review'), getActiveSet(), db.getAll('attempts'), getActiveMock()]);
     const due = reviews.filter(r => r.due <= today && state.qmap.has(r.qid)).length;
     const s = state.settings;
     const streak = L.studyStreak(attempts, today);
@@ -209,6 +210,9 @@
         <div class="col-main">
           ${active ? `<button class="btn primary big-cta" data-act="resume">つづきから<small>${active.index + 1}問目 / ${active.qids.length}</small></button>` : ''}
           <button class="btn ${active ? 'secondary' : 'primary big-cta'}" data-act="start">${SET_SIZE}問とく</button>
+          ${activeMock
+            ? `<button class="btn secondary mock-cta" data-act="mockresume">模試のつづき<small>残り ${fmtRemain(L.remainingMs(activeMock.deadline, Date.now()))}</small></button>`
+            : `<button class="btn secondary mock-cta" data-act="mock">模試（${L.MOCK_SIZE}問・${L.MOCK_MINUTES}分）</button>`}
           <div class="row-card ${due ? 'has-due' : ''}">
             <span>今日の復習</span><span class="num"><b data-id="due">${due}</b>問</span>
           </div>
@@ -650,10 +654,176 @@
     }
   }
 
+  // ---------- 模試 ----------
+  let mockTimerId = null;
+  let mockBusy = false;
+  let mockSubmitting = false;
+
+  function stopMockTimer() { if (mockTimerId) { clearInterval(mockTimerId); mockTimerId = null; } }
+
+  function fmtRemain(ms) {
+    const s = Math.ceil(ms / 1000);
+    return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
+  }
+
+  async function getActiveMock() {
+    const id = await db.getMeta('activeMockId');
+    if (!id) return null;
+    const set = await db.get('sets', id);
+    if (!set || set.kind !== 'mock' || set.status !== 'active') return null;
+    return set;
+  }
+
+  async function startMock() {
+    const active = await getActiveMock();
+    if (active) { state.mock = active; resumeMock(); return; }
+    const attempts = await db.getAll('attempts');
+    const times = new Map();
+    attempts.forEach(a => times.set(a.qid, (times.get(a.qid) || 0) + 1));
+    const qids = L.selectMock(state.questions, times, L.MOCK_SIZE);
+    if (!qids.length) { alert('問題が入っていません。'); return; }
+    const now = Date.now();
+    const set = {
+      id: 'M' + now, kind: 'mock', qids, index: 0, answers: {}, results: [],
+      startedAt: new Date(now).toISOString(),
+      deadline: new Date(now + L.MOCK_MINUTES * 60000).toISOString(),
+      status: 'active',
+    };
+    await db.startMock(set);
+    state.mock = set;
+    showMockQuestion();
+  }
+
+  async function resumeMock() {
+    const set = await getActiveMock();
+    if (!set) { showHome(); return; }
+    state.mock = set;
+    if (L.remainingMs(set.deadline, Date.now()) === 0) { await submitMock('timeout'); return; }
+    showMockQuestion();
+  }
+
+  function showMockQuestion() {
+    const set = state.mock;
+    const n = set.qids.length;
+    const qid = set.qids[set.index];
+    const q = state.qmap.get(qid);
+    const picked = set.answers[qid];
+    render(`
+      <div class="quizbar mockbar">
+        <button class="iconbtn" data-act="mockquit" aria-label="ここで採点して終わる"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+        <span class="remain" data-id="remain">${fmtRemain(L.remainingMs(set.deadline, Date.now()))}</span>
+        <span class="count" data-id="mockcount">${set.index + 1} / ${n}</span>
+      </div>
+      ${q ? `
+      <article class="qbody">
+        <div class="qmeta"><span class="cat">${esc(L.categoryLabel(q.category))}</span><span class="badge">模試</span><span class="src">${esc(sourceText(q))}</span></div>
+        <div class="qtext">${esc(q.question)}</div>
+        ${q.image ? `<img class="qimg" src="${esc(q.image)}" alt="問題の図表">` : ''}
+      </article>
+      <div class="choices">
+        ${Object.entries(q.choices).map(([k, v]) => `
+          <button class="choice ${picked === k ? 'is-picked' : ''}" data-choice="${esc(k)}" aria-pressed="${picked === k}"><span class="lab">${esc(k)}</span><span class="ctext">${esc(v)}</span></button>
+        `).join('')}
+      </div>` : '<p class="note">この問題はデータの更新で見つからなくなりました。採点では不正解になります。</p>'}
+      <div class="mocknav">
+        <button class="btn secondary small" data-act="mockprev" ${set.index === 0 ? 'disabled' : ''}>← 前へ</button>
+        <button class="btn secondary small" data-act="mocknext" ${set.index >= n - 1 ? 'disabled' : ''}>次へ →</button>
+      </div>
+      <nav class="mockgrid" aria-label="問題の一覧">
+        ${set.qids.map((id, i) => `<button class="${id in set.answers ? 'is-done' : ''} ${i === set.index ? 'is-cur' : ''}" data-act="mockgo" data-i="${i}" ${i === set.index ? 'aria-current="true"' : ''}>${i + 1}</button>`).join('')}
+      </nav>
+      <div class="sticky-cta"><button class="btn primary" data-act="mocksubmit">採点する</button></div>
+    `, 'mock');
+    app.dataset.qid = qid;
+    stopMockTimer();
+    mockTimerId = setInterval(tickMock, 1000);
+  }
+
+  function tickMock() {
+    const set = state.mock;
+    if (!set || app.dataset.screen !== 'mock') { stopMockTimer(); return; }
+    const ms = L.remainingMs(set.deadline, Date.now());
+    const el = app.querySelector('[data-id=remain]');
+    if (el) { el.textContent = fmtRemain(ms); el.classList.toggle('is-low', ms <= 5 * 60000); }
+    if (ms === 0) submitMock('timeout');
+  }
+
+  async function mockAnswer(choice) {
+    const set = state.mock;
+    if (!set || set.status !== 'active' || mockBusy || mockSubmitting) return;
+    if (L.remainingMs(set.deadline, Date.now()) === 0) { submitMock('timeout'); return; }
+    mockBusy = true;
+    try {
+      set.answers[set.qids[set.index]] = choice;
+      if (set.index < set.qids.length - 1) set.index++;
+      await db.put('sets', set);
+      showMockQuestion();
+    } finally { mockBusy = false; }
+  }
+
+  async function mockGo(i) {
+    const set = state.mock;
+    if (!set || set.status !== 'active' || mockBusy || !(i >= 0 && i < set.qids.length)) return;
+    mockBusy = true;
+    try {
+      set.index = i;
+      await db.put('sets', set);
+      showMockQuestion();
+    } finally { mockBusy = false; }
+  }
+
+  // 採点。reason: 'button'（採点ボタン）/ 'timeout'（時間切れ）/ 'quit'（中断）
+  async function submitMock(reason) {
+    if (mockSubmitting) return;
+    const set = state.mock && state.mock.status === 'active' ? state.mock : await getActiveMock();
+    if (!set) return;
+    if (reason === 'button') {
+      const left = set.qids.filter(id => !(id in set.answers)).length;
+      if (left && !confirm(`未回答が ${left}問あります。採点しますか？`)) return;
+    }
+    if (reason === 'quit' && !confirm('ここで採点して終わります。よいですか？\n途中でやめても、記録には残ります。')) return;
+    if (mockSubmitting || set.status !== 'active') return;
+    mockSubmitting = true;
+    stopMockTimer();
+    try {
+      const g = L.gradeMock(set.qids, set.answers, state.qmap);
+      const endMs = Math.min(Date.now(), Date.parse(set.deadline));
+      const seconds = Math.round(Math.max(0, endMs - Date.parse(set.startedAt)) / 1000 / set.qids.length * 10) / 10;
+      const today = L.today();
+      const ts = new Date().toISOString();
+      const attempts = [];
+      const updates = [];
+      for (const r of g.results) {
+        const q = state.qmap.get(r.qid);
+        if (!q) continue;
+        const [prev, entry] = await Promise.all([db.countAttempts(r.qid), db.get('review', r.qid)]);
+        updates.push(L.updateReview(r.qid, entry, r.correct, today));
+        attempts.push({
+          ts, qid: r.qid, category: q.category, chosen: r.chosen === null ? '-' : r.chosen, correct: r.correct,
+          seconds, attemptNo: prev + 1, setId: set.id, isReview: false, mode: 'mock',
+        });
+      }
+      const done = { ...set, status: 'done', endedAt: ts, score: g.score, correctCount: g.correctCount, results: g.results.map(r => ({ qid: r.qid, correct: r.correct })) };
+      await db.finishMock(done, attempts, updates);
+      set.status = 'done';
+      state.mock = done;
+      await showMockResult(done);
+    } catch (e) {
+      alert('保存できませんでした：' + e.message);
+      showHome();
+    } finally {
+      mockSubmitting = false;
+    }
+  }
+
+  async function showMockResult(set) {
+    render(`<p data-id="mockscore">${set.score}</p><button class="btn secondary" data-act="home">ホームへ</button>`, 'mockresult');
+  }
+
   // ---------- 操作の受け付け ----------
   app.addEventListener('click', e => {
     const choiceBtn = e.target.closest('[data-choice]');
-    if (choiceBtn) { answer(choiceBtn.dataset.choice); return; }
+    if (choiceBtn) { if (app.dataset.screen === 'mock') mockAnswer(choiceBtn.dataset.choice); else answer(choiceBtn.dataset.choice); return; }
     const el = e.target.closest('[data-act]');
     if (!el || el.tagName === 'INPUT') return;
     const act = el.dataset.act;
@@ -661,6 +831,13 @@
     else if (act === 'home') showHome();
     else if (act === 'start') startNewSet();
     else if (act === 'resume') resumeSet();
+    else if (act === 'mock') startMock();
+    else if (act === 'mockresume') resumeMock();
+    else if (act === 'mockprev') mockGo(state.mock ? state.mock.index - 1 : -1);
+    else if (act === 'mocknext') mockGo(state.mock ? state.mock.index + 1 : -1);
+    else if (act === 'mockgo') mockGo(Number(el.dataset.i));
+    else if (act === 'mocksubmit') submitMock('button');
+    else if (act === 'mockquit') submitMock('quit');
     else if (act === 'next') (state.last && state.last.finished ? showResult() : showQuestion());
     else if (act === 'flag') toggleFlag(el);
     else if (act === 'stats') showStats();
@@ -702,13 +879,16 @@
       render(`<h1>うまく起動できませんでした</h1><p>${esc(e.message)}</p><button class="btn primary" data-act="reload">もう一度</button>`, 'error');
       return;
     }
-    await showHome();
+    // 閉じている間に模試の時間が切れていたら、その時点の回答で採点する
+    const mock = await getActiveMock();
+    if (mock && L.remainingMs(mock.deadline, Date.now()) === 0) { state.mock = mock; await submitMock('timeout'); }
+    else await showHome();
     if ('serviceWorker' in navigator && !TEST_MODE) {
       navigator.serviceWorker.register('sw.js').catch(() => {});
     }
   }
 
-  if (TEST_MODE) window.__a2 = { state, db, restoreFromText, buildFiles };
+  if (TEST_MODE) window.__a2 = { state, db, restoreFromText, buildFiles, submitMock };
 
   // 他のサイトに埋め込まれて操作されるのを防ぐ（確認用の画面だけは例外。別のデータベースを使う）
   if (window.top !== window.self && !TEST_MODE) {
