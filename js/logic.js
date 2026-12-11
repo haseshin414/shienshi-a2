@@ -280,6 +280,8 @@
       }
       if (s.score !== undefined) out.score = int(s.score, w, 0, 100);
       if (s.correctCount !== undefined) out.correctCount = int(s.correctCount, w, 0, qids.length);
+      // 模試なら、締切・回答欄・問題は必ずある
+      if (out.kind === 'mock' && (!out.deadline || !out.answers || !qids.length)) bad(w);
       return out;
     });
     const review = arr(data.review, 'review').map((r, i) => {

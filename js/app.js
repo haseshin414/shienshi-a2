@@ -271,7 +271,10 @@
     const today = L.today();
     const [reviews, attempts] = await Promise.all([db.getAll('review'), db.getAll('attempts')]);
     const answered = new Set(attempts.map(a => a.qid));
-    const qids = L.selectSet(state.questions.map(q => q.id), reviews, answered, today, SET_SIZE);
+    // 模試の途中は、その問題を10問セットに出さない（答えを先に知ってしまうため）
+    const activeMock = await getActiveMock();
+    const inMock = new Set(activeMock ? activeMock.qids : []);
+    const qids = L.selectSet(state.questions.map(q => q.id).filter(id => !inMock.has(id)), reviews.filter(r => !inMock.has(r.qid)), answered, today, SET_SIZE);
     if (!qids.length) { alert('問題が入っていません。'); return; }
     const set = { id: 'S' + Date.now(), qids, index: 0, results: [], startedAt: new Date().toISOString(), status: 'active' };
     await db.startSet(set, active);
@@ -713,6 +716,10 @@
     if (!id) return null;
     const set = await db.get('sets', id);
     if (!set || set.kind !== 'mock' || set.status !== 'active') return null;
+    // 復元したデータが壊れていたら、途中の模試として扱わない
+    const okShape = Array.isArray(set.qids) && set.qids.length > 0 && set.index >= 0 && set.index < set.qids.length
+      && set.answers && typeof set.answers === 'object' && Number.isFinite(Date.parse(set.deadline)) && Number.isFinite(Date.parse(set.startedAt));
+    return okShape ? set : null;
     return set;
   }
 
@@ -805,7 +812,7 @@
 
   async function mockGo(i) {
     const set = state.mock;
-    if (!set || set.status !== 'active' || mockBusy || !(i >= 0 && i < set.qids.length)) return;
+    if (!set || set.status !== 'active' || mockBusy || mockSubmitting || !(i >= 0 && i < set.qids.length)) return;
     mockBusy = true;
     try {
       set.index = i;
