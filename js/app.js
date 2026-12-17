@@ -9,10 +9,12 @@
   const SET_SIZE = 10;
   const app = document.getElementById('app');
 
-  const DEFAULT_SETTINGS = { examDate: '', targetRate: 0.6, dailyGoal: 10, outputLimit: L.OUTPUT_DEFAULT_LIMIT };
+  const DEFAULT_SETTINGS = { examDate: '', targetRate: 0.6, dailyGoal: 10, outputLimit: L.OUTPUT_DEFAULT_LIMIT, outputMustOnly: 0 };
   const TARGET_CHOICES = [0.6, 0.7, 0.8, 0.9];
   const GOAL_CHOICES = [10, 20, 30, 50];
-  const SETTING_CHOICES = { targetRate: TARGET_CHOICES, dailyGoal: GOAL_CHOICES, outputLimit: L.OUTPUT_LIMIT_CHOICES };
+  // 午後ミニの出題範囲：0＝必と準、1＝必だけ
+  const SCOPE_CHOICES = [0, 1];
+  const SETTING_CHOICES = { targetRate: TARGET_CHOICES, dailyGoal: GOAL_CHOICES, outputLimit: L.OUTPUT_LIMIT_CHOICES, outputMustOnly: SCOPE_CHOICES };
   const WEEKDAYS = '日月火水木金土';
   const OUTPUT_DONE_TEXT = '今日のアウトプットは終わり。机で科目Bへ';
   const OUTPUT_TAG_MAX = 2;
@@ -33,6 +35,8 @@
     outputError: null,
     out: null,
     outDraft: null,
+    cardMap: new Map(),
+    cardError: null,
   };
 
   // ---------- 共通 ----------
@@ -163,11 +167,13 @@
     const target = await db.getMeta('targetRate');
     const goal = await db.getMeta('dailyGoal');
     const outLimit = await db.getMeta('outputLimit');
+    const mustOnly = await db.getMeta('outputMustOnly');
     if (typeof exam === 'string') s.examDate = exam;
     if (TARGET_CHOICES.includes(target)) s.targetRate = target;
     // 保存済みの値はそのまま使う（初期値が変わっても上書きしない）
     if (GOAL_CHOICES.includes(goal)) s.dailyGoal = goal;
     if (L.OUTPUT_LIMIT_CHOICES.includes(outLimit)) s.outputLimit = outLimit;
+    if (SCOPE_CHOICES.includes(mustOnly)) s.outputMustOnly = mustOnly;
     state.settings = s;
   }
 
@@ -178,7 +184,7 @@
   }
 
   function segmented(key, choices, current, fmt) {
-    return `<div class="seg ${choices.length === 3 ? 'seg-3' : ''}" role="group">${choices.map(v => `
+    return `<div class="seg ${choices.length === 3 ? 'seg-3' : choices.length === 2 ? 'seg-2' : ''}" role="group">${choices.map(v => `
       <button class="seg-btn ${v === current ? 'is-on' : ''}" data-act="setting" data-key="${key}" data-val="${v}" aria-pressed="${v === current}">${fmt(v)}</button>
     `).join('')}</div>`;
   }
@@ -206,6 +212,11 @@
         <h2 class="label">午後ミニの1日の上限</h2>
         ${segmented('outputLimit', L.OUTPUT_LIMIT_CHOICES, s.outputLimit, v => v + '問')}
         <p class="note">週${Math.round(L.OUTPUT_WEEK_SECONDS / 60)}分までで止まります。残りの時間は机で科目Bを。</p>
+      </section>
+      <section class="card" data-id="scope">
+        <h2 class="label">午後ミニの出題範囲</h2>
+        ${segmented('outputMustOnly', SCOPE_CHOICES, s.outputMustOnly, v => (v ? '必だけ' : '必と準'))}
+        <p class="note">時間がない時期は「必だけ」に。新しい問題とおさらいを「必」の印の問題に絞ります（期限の来た復習は準も出ます）。</p>
       </section>
       <p class="note center">収録 ${state.questions.length}問　・　午後ミニ ${state.outputs.filter(q => q.status === 'active').length}問</p>
       <p class="note center" data-id="credit">問題文の出典：IPA 情報処理安全確保支援士試験 午前Ⅱの過去問題。解説と午後ミニはこのアプリのオリジナルです。</p>
@@ -244,7 +255,7 @@
     if (activeOut) {
       return `<button class="btn secondary" data-act="outresume">午後ミニのつづき<small>${activeOut.index + 1}問目 / ${activeOut.qids.length}</small></button>${usage}`;
     }
-    const n = L.planOutput(state.outputs, hist, today, u.remaining, { injectedToday: L.injectedOn(sets, today) }).ids.length;
+    const n = L.planOutput(state.outputs, hist, today, u.remaining, { injectedToday: L.injectedOn(sets, today), mustOnly: state.settings.outputMustOnly === 1 }).ids.length;
     if (!n) return `<p class="note" data-id="outputnone">今日出せる午後ミニはありません（復習の日を待っています）。</p>${usage}`;
     return `<button class="btn secondary" data-act="outstart">午後ミニ ${n}問</button>${usage}`;
   }
@@ -257,8 +268,8 @@
     }).join('');
     let detail;
     if (p.desk) detail = 'この分野は机へ（設問セット・本番形式で）';
-    else if (p.stage === 1) detail = `卒業テーマ ${p.themes.done}/${p.themes.need}　・　観点 ${percent(p.asks.rate)}（${p.asks.count}件）`;
-    else if (p.stage === 2) detail = `確認つき○ ${p.judge.ok}/${p.judge.need}（直近${p.judge.count}問）　・　卒業 ${Math.min(p.judge.mastered, L.PROMOTE.judgeMastered)}/${L.PROMOTE.judgeMastered}問`;
+    else if (p.stage === 1) detail = `卒業テーマ（必） ${p.themes.done}/${p.themes.need}　・　観点 ${percent(p.asks.rate)}（${p.asks.count}件）`;
+    else if (p.stage === 2) detail = `確認つき○ ${p.judge.ok}/${p.judge.need}（直近${p.judge.count}問）　・　卒業（必） ${Math.min(p.judge.mastered, p.judge.needMastered)}/${p.judge.needMastered}問`;
     else detail = `事例 ${p.cases.count}/${p.cases.min}問　・　根拠 ${percent(p.cases.evidenceRate)}　・　確認つき○ ${p.cases.ok}/${p.cases.need}`;
     const notes = [];
     if (p.stalled) notes.push('足踏み中：本質の穴埋めを1問はさみます');
@@ -277,7 +288,45 @@
     return `<section class="card list stage-card" data-id="stages">
       <h2 class="label stage-head">午後ミニの段階<small>本質 → 判別 → 事例</small></h2>
       ${rows.map(stageRow).join('')}
+      ${state.cardMap.size ? '<button class="textbtn" data-act="cards">要項カードを読む（穴→手口→恒久対策）</button>' : ''}
     </section>`;
+  }
+
+  // ---------- 要項カード ----------
+  function rankBadge(rank) { return `<span class="rank rank-${rank === '準' ? 'jun' : 'hitsu'}">${esc(rank)}</span>`; }
+
+  // テーマの優先度：必の問題を含めば必
+  function themeRank(theme) { return state.outputs.some(q => q.theme === theme && q.status === 'active' && L.rankOf(q) === '必') ? '必' : '準'; }
+
+  function cardHtml(c, extra) {
+    return `<div class="yoko" data-theme="${esc(c.theme)}">
+      <p class="yoko-title">${rankBadge(themeRank(c.theme))}<strong>${esc(c.theme)}</strong>${extra || ''}</p>
+      <dl class="yoko-rows">
+        <dt>穴</dt><dd>${esc(c.hole)}</dd>
+        <dt>手口</dt><dd>${esc(c.attack)}</dd>
+        <dt>恒久対策</dt><dd>${esc(c.fix)}</dd>
+      </dl>
+    </div>`;
+  }
+
+  async function showCards() {
+    const hist = L.outputHistory(await db.getAll('sets'));
+    const blocks = L.STAGE_FIELDS.map(f => {
+      const cards = [...state.cardMap.values()].filter(c => c.field === f)
+        .sort((a, b) => (themeRank(a.theme) === '準') - (themeRank(b.theme) === '準'));
+      if (!cards.length) return '';
+      return `<h2 class="label section">${esc(L.categoryLabel(f))}</h2>
+        <div class="card list">${cards.map(c => {
+          const qs = state.outputs.filter(q => q.theme === c.theme && q.status === 'active');
+          const done = qs.filter(q => L.outputStatus(q.id, hist, '9999-12-31').state === 'mastered').length;
+          return cardHtml(c, `<small class="yoko-prog">卒業 ${done}/${qs.length}問</small>`);
+        }).join('')}</div>`;
+    }).join('');
+    render(`
+      <div class="pagehead"><button class="back" data-act="home">← ホーム</button></div>
+      ${pageHead('要項カード', '解く前に読む。穴 → 手口 → 恒久対策')}
+      ${blocks}
+    `, 'cards');
   }
 
   async function showHome() {
@@ -755,8 +804,9 @@
       fields: {
         datetime: '答えた日時', kind: '種別（mini＝午後ミニ）', questionId: '問題ID', type: '問題の型', basedOn: 'もとにした問題IDまたはトピック',
         self: '自己採点（○△×）', tags: '原因タグ', seconds: 'かかった秒数', flagged: '「あやしい」印を付けたならtrue',
-        field: '分野', stage: '段階（1本質・2判別・3事例）', mode: '本質の解き方（cloze＝穴埋め、blank＝白紙、他の型は空）',
-        verified: '確認つき○（判定が○で観点・失点理由・根拠のタップがすべて正解）ならtrue', grader: 'graderの判定（○△×、未入力は空）',
+        field: '分野', stage: '段階（1本質・2判別・3事例）', mode: '本質の解き方（choice＝選択穴埋め、cloze＝穴埋め、bridge＝部品つき、blank＝白紙、他の型は空）',
+        verified: '確認つき○（判定が○で観点・失点理由・根拠・絞り込み・並べ替えのタップがすべて正解）ならtrue', grader: 'graderの判定（○△×、未入力は空）',
+        rank: '優先度（必・準）',
       },
       rows: outRows,
     };
@@ -1225,7 +1275,7 @@
       const today = L.today();
       const hist = L.outputHistory(sets);
       const u = L.outputUsage(hist, today, state.settings.outputLimit);
-      const plan = L.planOutput(state.outputs, hist, today, u.remaining, { injectedToday: L.injectedOn(sets, today) });
+      const plan = L.planOutput(state.outputs, hist, today, u.remaining, { injectedToday: L.injectedOn(sets, today), mustOnly: state.settings.outputMustOnly === 1 });
       if (!plan.ids.length) { showHome(); return; }
       const set = { id: 'O' + Date.now(), kind: 'output', qids: plan.ids, index: 0, results: [], items: [], startedAt: new Date().toISOString(), status: 'active' };
       // 停滞した分野への差し込み（その問題は穴埋めで出す）
@@ -1260,13 +1310,17 @@
     </div>`;
   }
 
-  // 問題文。事例は本文を文ごとに番号つきで出す（根拠の段では押せる形で別に出す）
-  function outputPromptBlock(q, withCase) {
-    const caseList = withCase !== false && Array.isArray(q.case)
-      ? `<ol class="case-list">${q.case.map(s => `<li>${esc(s)}</li>`).join('')}</ol>` : '';
+  // 問題文。事例は本文を、絞り込みは事実を文ごとに番号つきで出す（根拠・絞り込みの段では押せる形で別に出す）
+  // 断片つなぎの断片は、並べ替えの判定が済むまで正しい順で出さない（showOrder のときだけ出す）
+  function outputPromptBlock(q, withCase, showOrder) {
+    const lines = Array.isArray(q.case) ? q.case : Array.isArray(q.facts) ? q.facts : null;
+    const caseList = withCase !== false && lines
+      ? `<ol class="case-list">${lines.map(s => `<li>${esc(s)}</li>`).join('')}</ol>` : '';
+    const order = showOrder && Array.isArray(q.fragments)
+      ? `<p class="label">正しい順</p><ol class="case-list" data-id="orderlist">${q.fragments.map(s => `<li>${esc(s)}</li>`).join('')}</ol>` : '';
     return `<article class="qbody">
-      <div class="qmeta"><span class="cat">${esc(q.type)}</span><span class="badge">午後ミニ</span><span class="src">${esc(basedOnLabel(q))}</span></div>
-      ${caseList}
+      <div class="qmeta"><span class="cat">${esc(q.type)}</span>${rankBadge(L.rankOf(q))}<span class="badge">午後ミニ</span><span class="src">${esc(basedOnLabel(q))}</span></div>
+      ${caseList}${order}
       <div class="qtext">${esc(q.prompt)}</div>
       ${q.givenAnswer ? `<div class="given"><p class="label">直す対象</p><p>${esc(q.givenAnswer)}</p></div>` : ''}
     </article>`;
@@ -1288,10 +1342,15 @@
     const hist = L.outputHistory(await db.getAll('sets'));
     const mode = L.outputMode(q, hist, set.inject === q.id);
     const firstTime = !hist.some(h => h.oid === q.id);
+    // 初めてのテーマは、解く前に要項カードを読む
+    const withCard = state.cardMap.has(q.theme) && !L.themeSeen(q.theme, hist, state.omap);
     state.outDraft = {
-      oid: q.id, mode, steps: L.outputSteps(q, mode, firstTime), step: 0,
+      oid: q.id, mode, steps: L.outputSteps(q, mode, firstTime, withCard), step: 0,
       asksChoices: L.asksChoices(q), asksPick: null, asksOk: null,
       causePick: null, causeOk: null, evidencePick: [], evidenceDone: false, evidenceOk: null,
+      choiceOrder: mode === 'choice' ? L.shuffle([0, 1, 2, 3], Math.random) : [], choicePick: null, choiceOk: null,
+      narrowPick: Array.isArray(q.candidates) ? q.candidates.map(() => null) : [], narrowDone: false, pickOk: null,
+      orderShown: Array.isArray(q.fragments) ? L.orderShuffle(q.fragments.length) : [], orderPick: [], orderDone: false, orderOk: null,
       fills: [], answer: '', seconds: 0, hits: [], tags: [], flag: false,
     };
     timerStart();
@@ -1307,7 +1366,29 @@
     const step = d.steps[d.step];
     let body = '';
     let cta = '';
-    if (step === 'asks') {
+    if (step === 'card') {
+      const c = state.cardMap.get(q.theme);
+      body = `<section class="card tapcard" data-id="card">
+        <h2 class="label">はじめてのテーマ：要項を読む<small>穴 → 手口 → 恒久対策</small></h2>
+        ${cardHtml(c)}
+      </section>`;
+      cta = '<button class="btn primary" data-act="outnext">読んだ。問題へ</button>';
+    } else if (step === 'choice') {
+      body = choiceBlock(q, d);
+      cta = d.choicePick === null
+        ? '<button class="btn primary" disabled>選んでください</button>'
+        : '<button class="btn primary" data-act="outchoicecheck">答え合わせへ</button>';
+    } else if (step === 'narrow') {
+      body = narrowBlock(q, d);
+      cta = d.narrowDone
+        ? '<button class="btn primary" data-act="outnext">次へ</button>'
+        : `<button class="btn primary" data-act="outnarrowdone" ${d.narrowPick.every(p => p !== null) ? '' : 'disabled'}>判定する</button>`;
+    } else if (step === 'order') {
+      body = orderBlock(q, d);
+      cta = d.orderDone
+        ? '<button class="btn primary" data-act="outnext">次へ</button>'
+        : `<button class="btn primary" data-act="outorderdone" ${d.orderPick.length === q.fragments.length ? '' : 'disabled'}>判定する</button>`;
+    } else if (step === 'asks') {
       const right = L.asksLabel(q.asks);
       body = `<section class="card tapcard" data-id="asks">
         <h2 class="label">この設問が求めている観点は？<small>押すとすぐ正誤が出ます</small></h2>
@@ -1357,7 +1438,7 @@
     }
     render(`
       ${outputBar(set, set.index)}
-      ${outputPromptBlock(q, step !== 'evidence')}
+      ${outputPromptBlock(q, step !== 'evidence' && step !== 'narrow', step === 'write')}
       ${body}
       <div class="sticky-cta">${cta}</div>
     `, 'output');
@@ -1366,9 +1447,76 @@
     if (step === 'write') updateWriteState();
   }
 
-  // 記述欄：白紙は textarea、穴埋めは要点の部分だけ入力欄
+  // 選択穴埋め：模範答案の因果のつなぎ目を空欄にし、4択から選ぶ。選んだらすぐ正誤と各肢の理由を出す
+  function choiceBlock(q, d) {
+    const opts = L.choiceOptions(q);
+    const parts = L.choiceParts(q);
+    const picked = d.choicePick;
+    const blank = picked === null ? '<span class="choice-blank">（　　　　）</span>'
+      : `<mark class="choice-fill ${d.choiceOk ? 'is-right' : 'is-wrong'}">${esc(opts[picked])}</mark>`;
+    const why = i => (i === 0 ? '' : q.choice.wrong[i - 1].why);
+    return `<p class="mode-line" data-id="mode">解き方：<b>${esc(L.MODE_LABELS.choice)}</b></p>
+      <section class="card tapcard" data-id="choice">
+        <h2 class="label">空欄に入るのは？<small>因果のつなぎ目。押すとすぐ正誤が出ます</small></h2>
+        <p class="answer-text">${esc(parts.before)}${blank}${esc(parts.after)}</p>
+        <div class="choice-opts">${d.choiceOrder.map(i => {
+          const cls = picked === null ? '' : i === picked ? (d.choiceOk ? 'is-right' : 'is-wrong') : i === 0 ? 'is-answer' : '';
+          const off = i > 0 && q.choice.wrong[i - 1].off;
+          return `<button class="tap choice-opt ${cls}" data-act="outchoice" data-i="${i}" ${picked === null ? '' : 'disabled'}>${esc(opts[i])}
+            ${picked === null || i === 0 ? '' : `<small class="choice-why">${off ? '<b>正しいが問いに合わない：</b>' : ''}${esc(why(i))}</small>`}</button>`;
+        }).join('')}</div>
+        ${picked === null ? '' : `<p class="tap-result ${d.choiceOk ? 'is-ok' : 'is-ng'}" data-id="choiceresult">${d.choiceOk ? '正解' : `不正解　入るのは「${esc(opts[0])}」`}</p>`}
+      </section>`;
+  }
+
+  // 絞り込み：候補ごとに「残す」か「消す根拠の事実」を選び、判定する
+  function narrowBlock(q, d) {
+    const facts = `<ol class="case-list" data-id="facts">${q.facts.map(s => `<li>${esc(s)}</li>`).join('')}</ol>`;
+    const rows = q.candidates.map((c, r) => {
+      const pick = d.narrowPick[r];
+      const ok = d.narrowDone ? L.narrowRowOk(c, pick) : null;
+      const btn = (val, label) => {
+        const on = pick === val;
+        const right = c.cut === null ? val === -1 : c.cut.includes(val);
+        const cls = !d.narrowDone ? '' : on ? (ok ? 'is-right' : 'is-wrong') : right ? 'is-answer' : '';
+        return `<button class="chip tapchip ${cls}" data-act="outnarrow" data-row="${r}" data-val="${val}" aria-pressed="${on}" ${d.narrowDone ? 'disabled' : ''}>${esc(label)}</button>`;
+      };
+      return `<div class="narrow-row ${ok === null ? '' : ok ? 'is-ok' : 'is-ng'}">
+        <p class="narrow-cand">${esc(String.fromCharCode(65 + r))}　${esc(c.text)}</p>
+        <div class="chips">${btn(-1, '残す')}${q.facts.map((_, i) => btn(i, '消す：事実' + (i + 1))).join('')}</div>
+      </div>`;
+    }).join('');
+    return `<section class="card tapcard" data-id="narrow">
+      <h2 class="label">候補を事実で削る<small>候補ごとに、残すか、消す根拠の事実を選ぶ</small></h2>
+      ${facts}${rows}
+      ${d.narrowDone ? `<p class="tap-result ${d.pickOk ? 'is-ok' : 'is-ng'}" data-id="narrowresult">${d.pickOk ? '正解' : '不正解　点線が正しい選択'}</p>` : ''}
+    </section>`;
+  }
+
+  // 断片つなぎ：断片を起きた順に押す。判定前はやり直せる
+  function orderBlock(q, d) {
+    const posOf = i => d.orderPick.indexOf(i);
+    return `<section class="card tapcard" data-id="order">
+      <h2 class="label">断片を起きた順に押す<small>押した順に番号が付きます</small></h2>
+      <div class="case-taps">${d.orderShown.map(i => {
+        const p = posOf(i);
+        const cls = !d.orderDone || p < 0 ? '' : p === i ? 'is-right' : 'is-wrong';
+        return `<button class="case-sent ${cls}" data-act="outorder" data-i="${i}" aria-pressed="${p >= 0}" ${d.orderDone || p >= 0 ? 'disabled' : ''}><span class="case-no">${p >= 0 ? p + 1 : '・'}</span>${esc(q.fragments[i])}</button>`;
+      }).join('')}</div>
+      ${!d.orderDone && d.orderPick.length ? '<button class="textbtn" data-act="outorderreset">やり直す</button>' : ''}
+      ${d.orderDone ? `<p class="tap-result ${d.orderOk ? 'is-ok' : 'is-ng'}" data-id="orderresult">${d.orderOk ? '正解' : '不正解　正しい順は次の段で出ます'}</p>` : ''}
+    </section>`;
+  }
+
+  // 記述欄：白紙は textarea、穴埋めは要点の部分だけ入力欄、部品つきは要点の箇条書きを見ながら白紙で
   function writeBlock(q, d) {
     const head = d.mode ? `<p class="mode-line" data-id="mode">解き方：<b>${esc(L.MODE_LABELS[d.mode])}</b></p>` : '';
+    if (d.mode === 'bridge') {
+      return `${head}<section class="card parts" data-id="parts"><h2 class="label">部品<small>これをつないで書く</small></h2>
+        <ul class="worked-points">${q.points.map((p, i) => `<li class="pt-mark pt-${i}">${esc(p)}</li>`).join('')}</ul></section>
+        <textarea class="answer-input" data-act="outanswer" maxlength="${q.limit}" rows="4" aria-label="答案（${q.limit}字まで）" placeholder="${q.limit}字以内で書く">${esc(d.answer)}</textarea>
+        <p class="counter" data-id="outcount">0/${q.limit}字</p>`;
+    }
     if (d.mode === 'cloze') {
       const segs = L.modelSegments(q.model, q.spans);
       return `${head}<p class="cloze" data-id="cloze">${segs.map(s => (s.point === null ? esc(s.text)
@@ -1454,11 +1602,80 @@
     window.scrollTo(0, y);
   }
 
+  // 今の段のまま描き直す（スクロール位置は保つ）
+  function redrawStep() { const y = window.scrollY; showOutputStep(); window.scrollTo(0, y); }
+
+  // 選択穴埋め（1回だけ）。i は選択肢の番号（0が正解）
+  function outputChoice(i) {
+    const d = state.outDraft;
+    const q = d && state.omap.get(d.oid);
+    if (!q || d.steps[d.step] !== 'choice' || d.choicePick !== null || !(Number.isInteger(i) && i >= 0 && i <= 3)) return;
+    d.choicePick = i;
+    d.choiceOk = i === 0;
+    redrawStep();
+  }
+
+  // 選択穴埋めの答え合わせ：選んだ肢を入れた模範答案を答案とし、正解なら要点すべて
+  function outputChoiceCheck() {
+    const set = state.out;
+    const d = state.outDraft;
+    const q = set && d && state.omap.get(d.oid);
+    if (!q || d.oid !== set.qids[set.index] || d.steps[d.step] !== 'choice' || d.choicePick === null) return;
+    d.answer = L.choiceAnswer(q, d.choicePick);
+    d.hits = d.choiceOk ? q.points.map((_, i) => i) : [];
+    d.seconds = timerStop();
+    d.checked = true;
+    showOutputCheck();
+  }
+
+  function outputNarrow(row, val) {
+    const d = state.outDraft;
+    const q = d && state.omap.get(d.oid);
+    if (!q || d.steps[d.step] !== 'narrow' || d.narrowDone) return;
+    if (!(Number.isInteger(row) && row >= 0 && row < q.candidates.length && Number.isInteger(val) && val >= -1 && val < q.facts.length)) return;
+    d.narrowPick[row] = d.narrowPick[row] === val ? null : val;
+    redrawStep();
+  }
+
+  function outputNarrowDone() {
+    const d = state.outDraft;
+    const q = d && state.omap.get(d.oid);
+    if (!q || d.steps[d.step] !== 'narrow' || d.narrowDone || d.narrowPick.some(p => p === null)) return;
+    d.narrowDone = true;
+    d.pickOk = L.narrowCorrect(q, d.narrowPick);
+    redrawStep();
+  }
+
+  function outputOrder(i) {
+    const d = state.outDraft;
+    const q = d && state.omap.get(d.oid);
+    if (!q || d.steps[d.step] !== 'order' || d.orderDone || !(Number.isInteger(i) && i >= 0 && i < q.fragments.length) || d.orderPick.includes(i)) return;
+    d.orderPick = d.orderPick.concat(i);
+    redrawStep();
+  }
+
+  function outputOrderReset() {
+    const d = state.outDraft;
+    if (!d || d.steps[d.step] !== 'order' || d.orderDone) return;
+    d.orderPick = [];
+    redrawStep();
+  }
+
+  function outputOrderDone() {
+    const d = state.outDraft;
+    const q = d && state.omap.get(d.oid);
+    if (!q || d.steps[d.step] !== 'order' || d.orderDone || d.orderPick.length !== q.fragments.length) return;
+    d.orderDone = true;
+    d.orderOk = L.orderCorrect(q, d.orderPick);
+    redrawStep();
+  }
+
   function outputNext() {
     const d = state.outDraft;
     if (!d || d.step >= d.steps.length - 1) return;
     const step = d.steps[d.step];
-    if ((step === 'asks' && d.asksPick === null) || (step === 'cause' && d.causePick === null) || (step === 'evidence' && !d.evidenceDone)) return;
+    if ((step === 'asks' && d.asksPick === null) || (step === 'cause' && d.causePick === null) || (step === 'evidence' && !d.evidenceDone)
+      || (step === 'narrow' && !d.narrowDone) || (step === 'order' && !d.orderDone)) return;
     d.step++;
     showOutputStep();
   }
@@ -1487,6 +1704,9 @@
       const nums = a => a.map(n => n + 1).join('・');
       rows.push(`<li>${mark(d.evidenceOk)} 根拠：選んだ文 ${nums(d.evidencePick)}${d.evidenceOk ? '' : `（正しくは ${nums(q.evidence)}）`}</li>`);
     }
+    if (q.type === '絞り込み') rows.push(`<li>${mark(d.pickOk)} 絞り込み：残すのは「${esc(q.candidates.find(c => c.cut === null).text)}」</li>`);
+    if (q.type === '断片つなぎ') rows.push(`<li>${mark(d.orderOk)} 並べ替え：選んだ順 ${d.orderPick.map(n => n + 1).join('→')}</li>`);
+    if (d.mode === 'choice') rows.push(`<li>${mark(d.choiceOk)} 選択：${esc(L.choiceOptions(q)[d.choicePick])}</li>`);
     if (d.mode) rows.push(`<li>解き方：${esc(L.MODE_LABELS[d.mode])}</li>`);
     return `<section class="card tapsum" data-id="tapsum"><h2 class="label">タップの結果</h2><ul class="tap-list">${rows.join('')}</ul></section>`;
   }
@@ -1495,16 +1715,21 @@
     const set = state.out;
     const d = state.outDraft;
     const q = state.omap.get(d.oid);
-    const self = L.selfGrade(d.hits.length, q.points.length);
+    const auto = d.mode === 'choice';
+    const self = draftGrade(q, d);
+    const card = state.cardMap.get(q.theme);
     render(`
       ${outputBar(set, set.index)}
-      ${outputPromptBlock(q)}
+      ${outputPromptBlock(q, true, true)}
       ${tapSummary(q, d)}
       <section class="card"><h2 class="label">自分の答案<small>${L.charCount(d.answer)}/${q.limit}字</small></h2><p class="answer-text">${esc(d.answer)}</p></section>
-      <section class="card model"><h2 class="label">模範解答<small>色の部分が要点</small></h2><p class="answer-text" data-id="model">${modelHtml(q)}</p></section>
-      <h2 class="label section">書けた要点を押す</h2>
-      <div class="points">${q.points.map((p, i) => `<button class="point pt-mark pt-${i}" data-act="outhit" data-i="${i}" aria-pressed="${d.hits.includes(i)}">${esc(p)}</button>`).join('')}</div>
-      <p class="self-grade is-${self === '○' ? 'ok' : self === '△' ? 'mid' : 'ng'}" data-id="self">自己採点 <b>${self}</b></p>
+      <section class="card model"><h2 class="label">模範解答<small>色の部分が要点</small></h2><p class="answer-text" data-id="model">${modelHtml(q)}</p>
+        ${q.think ? `<p class="note">考え方：${esc(q.think)}</p>` : ''}</section>
+      ${card ? `<details class="card yoko-peek" data-id="cardpeek"><summary>要項を見る（${esc(q.theme)}）</summary>${cardHtml(card)}</details>` : ''}
+      ${auto ? `<p class="note" data-id="autograde">選択穴埋めは自動で採点します（正解なら○、違えば×）。次は選択肢なしの穴埋めに進みます。</p>`
+        : `<h2 class="label section">書けた要点を押す</h2>
+      <div class="points">${q.points.map((p, i) => `<button class="point pt-mark pt-${i}" data-act="outhit" data-i="${i}" aria-pressed="${d.hits.includes(i)}">${esc(p)}</button>`).join('')}</div>`}
+      <p class="self-grade is-${self === '○' ? 'ok' : self === '△' ? 'mid' : 'ng'}" data-id="self">${auto ? '採点' : '自己採点'} <b>${self}</b></p>
       ${self === '○' ? '' : `<section class="card notecard" data-id="outtags">
         <h2 class="label">原因<small>任意・${OUTPUT_TAG_MAX}つまで</small></h2>
         <div class="chips">${L.tagsFor('output').map(t => `<button class="chip ${q.tagHint === t ? 'is-hint' : ''}" data-act="outtag" data-tag="${esc(t)}" aria-pressed="${d.tags.includes(t)}">${esc(t)}</button>`).join('')}</div>
@@ -1525,7 +1750,14 @@
     window.scrollTo(0, y);
   }
 
+  // 選択穴埋めは自動採点、それ以外は書けた要点の数から
+  function draftGrade(q, d) {
+    if (d.mode === 'choice') return d.choiceOk ? '○' : '×';
+    return L.selfGrade(d.hits.length, q.points.length);
+  }
+
   function toggleOutputHit(i) {
+    if (!state.outDraft || state.outDraft.mode === 'choice') return;
     updateOutputDraft(d => {
       d.hits = d.hits.includes(i) ? d.hits.filter(h => h !== i) : d.hits.concat(i).sort((a, b) => a - b);
       const q = state.omap.get(d.oid);
@@ -1547,7 +1779,7 @@
     outBusy = true;
     try {
       const q = state.omap.get(d.oid);
-      const self = L.selfGrade(d.hits.length, q.points.length);
+      const self = draftGrade(q, d);
       const item = { oid: d.oid, answer: d.answer, hits: d.hits.slice(), self, tags: self === '○' ? [] : d.tags.slice(0, OUTPUT_TAG_MAX), seconds: d.seconds, ts: new Date().toISOString() };
       if (d.flag) item.flag = true;
       // 段階化の項目：解き方（本質だけ）とタップの正誤
@@ -1555,6 +1787,10 @@
       if (typeof d.asksOk === 'boolean') item.asksOk = d.asksOk;
       if (q.type === '誤答添削' && typeof d.causeOk === 'boolean') item.causeOk = d.causeOk;
       if (q.type === '事例' && typeof d.evidenceOk === 'boolean') { item.evidencePick = d.evidencePick.slice(); item.evidenceOk = d.evidenceOk; }
+      // 重問式の項目：選択穴埋め・絞り込み・並べ替えの選択と正誤
+      if (d.mode === 'choice' && typeof d.choiceOk === 'boolean') { item.choicePick = d.choicePick; item.choiceOk = d.choiceOk; }
+      if (q.type === '絞り込み' && typeof d.pickOk === 'boolean') { item.narrowPick = d.narrowPick.slice(); item.pickOk = d.pickOk; }
+      if (q.type === '断片つなぎ' && typeof d.orderOk === 'boolean') { item.orderPick = d.orderPick.slice(); item.orderOk = d.orderOk; }
       set.items.push(item);
       set.index++;
       const u = await currentOutputUsage(set);
@@ -1602,6 +1838,9 @@
           if (it.asksOk === false) taps.push('観点×');
           if (it.causeOk === false) taps.push('失点理由×');
           if (it.evidenceOk === false) taps.push('根拠×');
+          if (it.pickOk === false) taps.push('絞り込み×');
+          if (it.orderOk === false) taps.push('並べ替え×');
+          if (it.mode) taps.push(L.MODE_LABELS[it.mode] || it.mode);
           if (q && L.verifiedOk(it, q)) taps.push('確認つき○');
           return `<li><span class="mark ${cls}">${esc(it.self)}</span><span class="rl-cat">${esc(q ? q.type : '')}</span><span class="rl-src">${esc(it.oid)}${it.tags.length ? '　' + esc(it.tags.join('・')) : ''}${taps.length ? '　' + esc(taps.join('・')) : ''}</span></li>`;
         }).join('')}
@@ -1640,6 +1879,14 @@
     else if (act === 'outev') outputEvidence(Number(el.dataset.i));
     else if (act === 'outevdone') outputEvidenceDone();
     else if (act === 'outnext') outputNext();
+    else if (act === 'outchoice') outputChoice(Number(el.dataset.i));
+    else if (act === 'outchoicecheck') outputChoiceCheck();
+    else if (act === 'outnarrow') outputNarrow(Number(el.dataset.row), Number(el.dataset.val));
+    else if (act === 'outnarrowdone') outputNarrowDone();
+    else if (act === 'outorder') outputOrder(Number(el.dataset.i));
+    else if (act === 'outorderreset') outputOrderReset();
+    else if (act === 'outorderdone') outputOrderDone();
+    else if (act === 'cards') showCards();
     else if (act === 'grade') setGrader(el);
     else if (act === 'outcheck') outputCheck();
     else if (act === 'outhit') toggleOutputHit(Number(el.dataset.i));
@@ -1691,6 +1938,24 @@
       state.outputs = [];
       state.omap = new Map();
       state.outputError = e.message;
+    }
+    await loadCards();
+  }
+
+  // 要項カード。読めなくても午後ミニは動かす（カードを出さないだけ）
+  async function loadCards() {
+    state.cardMap = new Map();
+    state.cardError = null;
+    if (state.outputError) return;
+    try {
+      const res = await fetch('data/themes.json', { cache: 'no-cache' });
+      if (!res.ok) throw new Error('要項カードを読み込めませんでした（' + res.status + '）');
+      const cards = await res.json();
+      const errs = L.validateThemeCards(cards, state.outputs);
+      if (errs.length) throw new Error('要項カードに誤りがあります：' + errs[0]);
+      state.cardMap = new Map(cards.map(c => [c.theme, c]));
+    } catch (e) {
+      state.cardError = e.message;
     }
   }
 

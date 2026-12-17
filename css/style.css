@@ -682,3 +682,38 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round
 .grade-btn { min-width: 52px; min-height: 44px; border: 1.5px solid var(--line-strong); border-radius: 12px; background: var(--card); font-size: 18px; font-weight: 700; }
 .grade-btn[aria-pressed="true"] { border-color: var(--ink); background: var(--ink); color: var(--paper); }
 .grade-empty { padding: 12px 0; }
+
+/* 重問式：必/準の印 */
+.rank { display: inline-block; padding: 0 8px; border-radius: 6px; font-size: 13px; font-weight: 700; line-height: 1.7; }
+.rank-hitsu { background: var(--ink); color: var(--paper); }
+.rank-jun { border: 1.5px solid var(--line-strong); color: var(--sub); }
+.seg.seg-2 { grid-template-columns: repeat(2, 1fr); }
+
+/* 要項カード（穴→手口→恒久対策） */
+.yoko { padding: 12px 0 14px; }
+.yoko-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 17px; }
+.yoko-prog { margin-left: auto; font-size: 14px; color: var(--sub); }
+.yoko-rows { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 8px 0 0; font-size: 16px; line-height: 1.7; }
+.yoko-rows dt { font-weight: 700; color: var(--sub); white-space: nowrap; }
+.yoko-rows dd { margin: 0; }
+.yoko-peek { margin-top: 14px; }
+.yoko-peek summary { cursor: pointer; font-weight: 700; color: var(--sub); }
+
+/* 選択穴埋め */
+.choice-blank { padding: 0 4px; border-bottom: 2px solid var(--ink); font-weight: 700; }
+.choice-fill { padding: 1px 4px; border-radius: 4px; font-weight: 700; }
+.choice-fill.is-right { background: var(--ok-soft); color: var(--ok); }
+.choice-fill.is-wrong { background: var(--ng-soft); color: var(--ng); }
+.choice-opts { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+.choice-opt { text-align: left; }
+.choice-why { display: block; margin-top: 4px; font-size: 14px; font-weight: 400; color: var(--sub); line-height: 1.6; }
+
+/* 絞り込み */
+.narrow-row { margin-top: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; }
+.narrow-row.is-ok { border-color: var(--ok); }
+.narrow-row.is-ng { border-color: var(--ng); }
+.narrow-cand { font-size: 16px; font-weight: 700; }
+.chip.tapchip[aria-pressed="true"]:not(.is-right):not(.is-wrong) { border-style: solid; border-color: var(--ink); background: var(--ink); color: var(--paper); }
+
+/* 部品つき */
+.parts { margin-top: 12px; }

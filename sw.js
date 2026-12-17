@@ -1,5 +1,5 @@
 // オフライン対応。アプリや問題データを更新したら VERSION を変える
-const VERSION = '2026-12-17-2';
+const VERSION = '2026-12-18-1';
 const CACHE = 'a2-' + VERSION;
 const SHELL = [
   './',
@@ -11,6 +11,7 @@ const SHELL = [
   'manifest.json',
   'data/questions.json',
   'data/output.json',
+  'data/themes.json',
   'icons/icon-180.png',
   'icons/icon-192.png',
   'icons/icon-512.png',
