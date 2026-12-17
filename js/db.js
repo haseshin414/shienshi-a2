@@ -51,14 +51,40 @@
     }
     setMeta(key, value) { return this.put('meta', { key, value }); }
 
-    // 1問の解答を、記録・セットの進み具合・復習キューまとめて保存する
+    // 1問の解答を、記録・セットの進み具合・復習キューまとめて保存する。戻り値は記録のキー
     recordAnswer(attempt, set, reviewUpdate, finished) {
       return this.run(['attempts', 'sets', 'review', 'meta'], 'readwrite', tx => {
-        tx.objectStore('attempts').add(attempt);
+        const req = tx.objectStore('attempts').add(attempt);
         tx.objectStore('sets').put(set);
         if (reviewUpdate.action === 'put') tx.objectStore('review').put(reviewUpdate.entry);
         if (reviewUpdate.action === 'delete') tx.objectStore('review').delete(reviewUpdate.qid);
         if (finished) tx.objectStore('meta').delete('activeSetId');
+        return req;
+      });
+    }
+
+    // 保存済みの解答記録を fn で書き換える（原因タグ・一言メモ）
+    patchAttempt(id, fn) {
+      return this.run('attempts', 'readwrite', tx => {
+        const st = tx.objectStore('attempts');
+        const req = st.get(id);
+        req.onsuccess = () => { if (req.result) st.put(fn(req.result)); };
+      });
+    }
+
+    // 午後ミニを始める：セットを保存し、途中の午後ミニとして印を付ける
+    startOutput(set) {
+      return this.run(['sets', 'meta'], 'readwrite', tx => {
+        tx.objectStore('sets').put(set);
+        tx.objectStore('meta').put({ key: 'activeOutputId', value: set.id });
+      });
+    }
+
+    // 午後ミニの進み具合を保存する。終わったら途中の印を外す
+    saveOutput(set, finished) {
+      return this.run(['sets', 'meta'], 'readwrite', tx => {
+        tx.objectStore('sets').put(set);
+        if (finished) tx.objectStore('meta').delete('activeOutputId');
       });
     }
 

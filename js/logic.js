@@ -110,6 +110,55 @@
 
   const SET_STATUS_LABEL = { done: '完了', abandoned: '中断', active: '進行中' };
 
+  // ---------- 弱点タグ・一言メモ ----------
+  const TAGS = ['知識不足', '本質理解不足', '条件見落とし', '観点ズレ', '書き方', '選択ミス'];
+  const TAGS_BY_KIND = {
+    a2: TAGS.filter(t => t !== '観点ズレ' && t !== '書き方'),
+    output: TAGS.filter(t => t !== '選択ミス'),
+  };
+  const MEMO_MAX = 60;
+  const ANSWER_MAX = 400;
+  const TAG_MAX_LEN = 20;
+  const TAG_MAX_COUNT = 3;
+
+  function tagsFor(kind) { return (TAGS_BY_KIND[kind] || []).slice(); }
+
+  // 語彙にあるものだけ・重複なし・上限件数まで
+  function cleanTags(tags, kind, max) {
+    const allowed = TAGS_BY_KIND[kind] || [];
+    const out = [];
+    (Array.isArray(tags) ? tags : []).forEach(t => {
+      if (allowed.includes(t) && !out.includes(t) && out.length < (max || TAG_MAX_COUNT)) out.push(t);
+    });
+    return out;
+  }
+
+  // A-2の記録に原因タグと一言メモを付ける（新しいオブジェクトを返す）
+  function applyAttemptNote(attempt, note) {
+    const out = Object.assign({}, attempt);
+    if (note && note.tags !== undefined) {
+      const tags = cleanTags(note.tags, 'a2');
+      if (tags.length) out.tags = tags; else delete out.tags;
+    }
+    if (note && note.memo !== undefined) {
+      const memo = [...String(note.memo ?? '').trim()].slice(0, MEMO_MAX).join('');
+      if (memo) out.memo = memo; else delete out.memo;
+    }
+    return out;
+  }
+
+  // 原因別の件数。a2 は不正解、output は自己採点が○以外の記録だけ数える
+  function tagCounts(records, kind) {
+    const rows = tagsFor(kind).map(tag => ({ tag, count: 0 }));
+    const byTag = new Map(rows.map(r => [r.tag, r]));
+    records.forEach(r => {
+      const miss = kind === 'output' ? r.self !== '○' : !r.correct;
+      if (!miss || !Array.isArray(r.tags)) return;
+      r.tags.forEach(t => { const row = byTag.get(t); if (row) row.count++; });
+    });
+    return rows;
+  }
+
   // 書き出し用の解答ログ（1問1行）
   function buildLogRows(attempts, setStatusById) {
     return attempts
@@ -128,11 +177,13 @@
           setStatus: SET_STATUS_LABEL[st] || st,
           setAbandoned: st === 'abandoned',
           isReview: !!a.isReview,
+          tags: Array.isArray(a.tags) ? a.tags.slice() : [],
+          memo: typeof a.memo === 'string' ? a.memo : '',
         };
       });
   }
 
-  const CSV_HEADER = ['日時', '問題ID', '分類', '選んだ肢', '正誤', '秒数', '挑戦回数', 'セット状態', '復習として出題'];
+  const CSV_HEADER = ['日時', '問題ID', '分類', '選んだ肢', '正誤', '秒数', '挑戦回数', 'セット状態', '復習として出題', '原因タグ', '一言メモ'];
 
   function csvCell(v) {
     let s = String(v ?? '');
@@ -147,6 +198,7 @@
       lines.push([
         r.datetime, r.questionId, r.category, r.chosen, r.correct ? '正解' : '不正解',
         r.seconds, r.attemptNo, r.setStatus, r.isReview ? 'はい' : 'いいえ',
+        (r.tags || []).join('/'), r.memo || '',
       ].map(csvCell).join(','));
     }
     return lines.join('\r\n') + '\r\n';
@@ -240,6 +292,43 @@
   function obj(v, where) { if (!v || typeof v !== 'object' || Array.isArray(v)) bad(where); return v; }
 
   const SET_STATUSES = ['active', 'done', 'abandoned'];
+  const SELF_GRADES = ['○', '△', '×'];
+
+  // 文字数（サロゲートペアは1字）で上限を見る
+  function text(v, where, max) {
+    if (typeof v !== 'string' || [...v].length > max) bad(where);
+    return v;
+  }
+  function tagList(v, where) {
+    if (!Array.isArray(v) || v.length > TAG_MAX_COUNT) bad(where);
+    return v.map(t => text(t, where, TAG_MAX_LEN));
+  }
+  function seconds(v, where) {
+    if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || v > 1e7) bad(where);
+    return v;
+  }
+
+  function outputItem(it, where) {
+    obj(it, where);
+    if (!Array.isArray(it.hits) || it.hits.length > 5) bad(where);
+    const out = {
+      oid: str(it.oid, where, 20), answer: text(it.answer, where, ANSWER_MAX),
+      hits: it.hits.map(h => int(h, where, 0, 9)),
+      self: SELF_GRADES.includes(it.self) ? it.self : bad(where),
+      tags: it.tags === undefined ? [] : tagList(it.tags, where),
+      seconds: seconds(it.seconds, where), ts: isoTime(it.ts, where),
+    };
+    if (it.flag !== undefined) out.flag = bool(it.flag, where);
+    // 段階化の項目（古いバックアップには無い）
+    if (it.mode !== undefined) { if (!OUTPUT_MODES.includes(it.mode)) bad(where); out.mode = it.mode; }
+    ['asksOk', 'causeOk', 'evidenceOk'].forEach(k => { if (it[k] !== undefined) out[k] = bool(it[k], where); });
+    if (it.evidencePick !== undefined) {
+      if (!Array.isArray(it.evidencePick) || it.evidencePick.length > CASE_MAX_SENTENCES) bad(where);
+      out.evidencePick = it.evidencePick.map(n => int(n, where, 0, CASE_MAX_SENTENCES - 1));
+    }
+    if (it.grader !== undefined) { if (!SELF_GRADES.includes(it.grader)) bad(where); out.grader = it.grader; }
+    return out;
+  }
 
   function sanitizeBackup(data) {
     obj(data, 'data');
@@ -251,10 +340,12 @@
         correct: bool(a.correct, w), attemptNo: int(a.attemptNo, w, 1, 1e6), setId: str(a.setId, w),
         isReview: a.isReview === undefined ? false : bool(a.isReview, w),
       };
-      if (typeof a.seconds !== 'number' || !Number.isFinite(a.seconds) || a.seconds < 0 || a.seconds > 1e7) bad(w);
-      out.seconds = a.seconds;
+      out.seconds = seconds(a.seconds, w);
       if (a.id !== undefined) out.id = int(a.id, w, 1, Number.MAX_SAFE_INTEGER);
       if (a.mode !== undefined) { if (a.mode !== 'mock') bad(w); out.mode = 'mock'; }
+      // 原因タグ・一言メモ（古いバックアップには無い）
+      if (a.tags !== undefined) out.tags = tagList(a.tags, w);
+      if (a.memo !== undefined) out.memo = text(a.memo, w, MEMO_MAX);
       return out;
     });
     const sets = arr(data.sets, 'sets').map((s, i) => {
@@ -269,8 +360,13 @@
         startedAt: isoTime(s.startedAt, w), endedAt: s.endedAt === undefined ? undefined : isoTime(s.endedAt, w),
         status: s.status,
       };
-      // 模試の項目（古いバックアップには無い）
-      if (s.kind !== undefined) { if (s.kind !== 'mock') bad(w); out.kind = 'mock'; }
+      // 模試・午後ミニの項目（古いバックアップには無い）
+      if (s.kind !== undefined) { if (s.kind !== 'mock' && s.kind !== 'output') bad(w); out.kind = s.kind; }
+      if (out.kind === 'output') {
+        if (!Array.isArray(s.items) || s.items.length > 1000) bad(w);
+        out.items = s.items.map(it => outputItem(it, w));
+        if (s.inject !== undefined) out.inject = str(s.inject, w, 20);
+      }
       if (s.deadline !== undefined) out.deadline = isoTime(s.deadline, w);
       if (s.answers !== undefined) {
         const keys = Object.keys(obj(s.answers, w));
@@ -371,8 +467,11 @@
     };
   }
 
+  // 合格圏・維持モードの線（25問中18問）
+  const PASS_SCORE = 72;
+
   function mockVerdict(score) {
-    if (score >= 80) return { key: 'ready', label: '合格圏' };
+    if (score >= PASS_SCORE) return { key: 'ready', label: '合格圏' };
     if (score >= 60) return { key: 'pass', label: '合格ライン' };
     return { key: 'short', label: 'あと一歩' };
   }
@@ -400,21 +499,559 @@
     };
   }
 
-  // 直近3回がすべて80点以上なら合格圏
+  // 直近3回がすべて72点以上なら合格圏
   function mockReadiness(history) {
     const last = history.slice(-3);
-    const hits = last.filter(h => h.score >= 80).length;
+    const hits = last.filter(h => h.score >= PASS_SCORE).length;
     const state = last.length < 3 ? 'few' : hits === 3 ? 'ready' : 'notyet';
     return { state, done: last.length, hits };
+  }
+
+  // 合格圏が続いている間は維持モード（A-2の量を減らして科目Bへ回す）
+  function maintenanceMode(history) {
+    return mockReadiness(history).state === 'ready';
+  }
+
+  const MAINTENANCE_GOAL = 10;
+  function dailyGoalFor(goal, maintenance) {
+    return maintenance ? Math.min(goal, MAINTENANCE_GOAL) : goal;
+  }
+
+  // ---------- 出典 ----------
+  function sourceShort(source) {
+    if (!source) return '';
+    const head = (source.year || '') + (source.season || '') + ' 午前Ⅱ';
+    return source.no ? head + ' 問' + source.no : head;
+  }
+
+  function sourceFull(source) {
+    return '出典：情報処理安全確保支援士試験 ' + sourceShort(source);
   }
 
   function remainingMs(deadlineIso, nowMs) {
     return Math.max(0, Date.parse(deadlineIso) - nowMs);
   }
 
+  // ---------- 午後ミニ（短い記述のアウトプット） ----------
+  const OUTPUT_TYPES = ['本質説明', '条件変更', '誤答添削', '事例'];
+  const OUTPUT_STATUSES = ['active', 'retired', 'draft'];
+  const OUTPUT_MODES = ['cloze', 'blank'];
+  // 観点タップの語彙
+  const ASKS = ['原因', '対策', '理由', '仕組み', '被害・影響', '確認方法'];
+  // 段階化の対象分野（新問はこの分野を先に回す）
+  const STAGE_FIELDS = ['②', '③', '⑤'];
+  const STAGE_LABELS = { 1: '本質', 2: '判別', 3: '事例' };
+  const STAGE_OF_TYPE = { '本質説明': 1, '条件変更': 2, '誤答添削': 2, '事例': 3 };
+  const THEME_MAX = 30;
+  const THINK_MAX = 80;
+  const CASE_MIN_CHARS = 200;
+  const CASE_MAX_CHARS = 400;
+  const CASE_MIN_SENTENCES = 3;
+  const CASE_MAX_SENTENCES = 8;
+
+  function stageOf(q) { return STAGE_OF_TYPE[q && q.type] || 1; }
+  const OUTPUT_LIMIT_CHOICES = [3, 5, 8];
+  const OUTPUT_DEFAULT_LIMIT = 5;
+  const OUTPUT_WEEK_SECONDS = 3600;
+  const OUTPUT_INTERVALS = { '×': 1, '△': 3, '○': 7 };
+  const OUTPUT_LOG_FORMAT = 'shienshi-a2-output-log';
+
+  function charCount(s) { return [...String(s ?? '')].length; }
+
+  function nonEmpty(v) { return typeof v === 'string' && v.trim() !== ''; }
+
+  // 問題データの検査。問題点の一覧を返す（空なら正常）
+  function validateOutputQuestions(list) {
+    if (!Array.isArray(list)) return ['問題データが配列ではありません'];
+    const errs = [];
+    const seen = new Set();
+    const themeField = new Map();
+    list.forEach((q, i) => {
+      const w = (q && q.id) || (i + 1) + '件目';
+      const e = msg => errs.push(w + '：' + msg);
+      if (!q || typeof q !== 'object') { e('形が正しくありません'); return; }
+      if (typeof q.id !== 'string' || !/^O-\d{4}$/.test(q.id)) e('ID は O-0000 形式');
+      else if (seen.has(q.id)) e('ID が重複'); else seen.add(q.id);
+      if (!OUTPUT_TYPES.includes(q.type)) e('type が不正');
+      if (!nonEmpty(q.basedOn)) e('basedOn がない');
+      if (!nonEmpty(q.prompt)) e('prompt がない');
+      if (!Number.isInteger(q.limit) || q.limit < 20 || q.limit > 60) e('limit は20〜60');
+      if (!nonEmpty(q.model)) e('model がない');
+      else if (Number.isInteger(q.limit) && charCount(q.model) > q.limit) e('model が字数制限を超える');
+      if (!Array.isArray(q.points) || q.points.length < 2 || q.points.length > 3 || !q.points.every(nonEmpty)) e('points は2〜3個');
+      if (q.type === '誤答添削' && !nonEmpty(q.givenAnswer)) e('誤答添削には givenAnswer が必要');
+      if (q.type === '誤答添削' && q.tagHint === undefined) e('誤答添削には tagHint が必要（失点理由タップの正解）');
+      if (q.tagHint !== undefined && !TAGS_BY_KIND.output.includes(q.tagHint)) e('tagHint が午後ミニ用タグにない');
+      if (!OUTPUT_STATUSES.includes(q.status)) e('status は active・retired・draft');
+      // 段階化の項目
+      if (!CATEGORIES.some(c => c.key === q.field)) e('field が分野のキーにない');
+      if (!nonEmpty(q.theme) || charCount(q.theme) > THEME_MAX) e('theme は1〜' + THEME_MAX + '字');
+      else if (CATEGORIES.some(c => c.key === q.field)) {
+        if (themeField.has(q.theme) && themeField.get(q.theme) !== q.field) e('theme が別の分野でも使われている');
+        else themeField.set(q.theme, q.field);
+      }
+      if (!Array.isArray(q.asks) || q.asks.length < 1 || q.asks.length > 2 || !q.asks.every(a => ASKS.includes(a)) || new Set(q.asks).size !== q.asks.length) {
+        e('asks は観点の語彙から1〜2語');
+      }
+      if (nonEmpty(q.model) && Array.isArray(q.points) && spanErrors(q.model, q.spans, q.points.length)) e('spans は要点と同数で、模範答案の重ならない部分文字列');
+      if (q.think !== undefined && (!nonEmpty(q.think) || charCount(q.think) > THINK_MAX)) e('think は' + THINK_MAX + '字以内');
+      if (q.type === '事例') {
+        const c = q.case;
+        if (!Array.isArray(c) || c.length < CASE_MIN_SENTENCES || c.length > CASE_MAX_SENTENCES || !c.every(nonEmpty)) e('case は' + CASE_MIN_SENTENCES + '〜' + CASE_MAX_SENTENCES + '文');
+        else {
+          const total = c.reduce((s, x) => s + charCount(x), 0);
+          if (total < CASE_MIN_CHARS || total > CASE_MAX_CHARS) e('case は計' + CASE_MIN_CHARS + '〜' + CASE_MAX_CHARS + '字（今' + total + '字）');
+          const ev = q.evidence;
+          if (!Array.isArray(ev) || !ev.length || ev.length >= c.length || new Set(ev).size !== ev.length || !ev.every(n => Number.isInteger(n) && n >= 0 && n < c.length)) {
+            e('evidence は本文の文番号（重複なし、1個以上で全文ではない）');
+          }
+        }
+      } else if (q.case !== undefined || q.evidence !== undefined) e('case・evidence は事例だけ');
+    });
+    return errs;
+  }
+
+  // 要点ごとの部分文字列の位置。誤りがあれば null
+  function spanPositions(model, spans, count) {
+    if (!Array.isArray(spans) || spans.length !== count) return null;
+    const pos = [];
+    for (let i = 0; i < spans.length; i++) {
+      if (!nonEmpty(spans[i])) return null;
+      const at = model.indexOf(spans[i]);
+      if (at < 0) return null;
+      pos.push({ point: i, start: at, end: at + spans[i].length });
+    }
+    pos.sort((a, b) => a.start - b.start);
+    for (let i = 1; i < pos.length; i++) if (pos[i].start < pos[i - 1].end) return null;
+    return pos;
+  }
+  function spanErrors(model, spans, count) { return spanPositions(model, spans, count) === null; }
+
+  function byTs(a, b) { return a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0; }
+
+  // 午後ミニの記録を1件1行に平らにする（時刻順）
+  function outputHistory(sets) {
+    const out = [];
+    sets.forEach(s => {
+      if (s.kind !== 'output' || !Array.isArray(s.items)) return;
+      s.items.forEach(it => {
+        const h = {
+          setId: s.id, oid: it.oid, answer: it.answer, hits: (it.hits || []).slice(), self: it.self,
+          tags: (it.tags || []).slice(), seconds: it.seconds, ts: it.ts, flag: !!it.flag,
+        };
+        // 段階化の項目は、記録に有るときだけ写す
+        ['mode', 'asksOk', 'causeOk', 'evidenceOk', 'grader'].forEach(k => { if (it[k] !== undefined) h[k] = it[k]; });
+        if (Array.isArray(it.evidencePick)) h.evidencePick = it.evidencePick.slice();
+        out.push(h);
+      });
+    });
+    return out.sort(byTs);
+  }
+
+  function selfGrade(hitCount, pointCount) {
+    if (hitCount >= pointCount && pointCount > 0) return '○';
+    return hitCount > 0 ? '△' : '×';
+  }
+
+  // ---------- 段階化：タップの採点・穴埋め・実効判定 ----------
+  const GRADE_RANK = { '×': 0, '△': 1, '○': 2 };
+  const DOWNGRADE_INTERVAL = 3;
+
+  function asksLabel(asks) { return (asks || []).join('＋'); }
+
+  // 観点の4択：正解1つと、語彙から作った誤答3つを混ぜる
+  function asksChoices(q, rand) {
+    rand = rand || Math.random;
+    const asks = q.asks || [];
+    const right = asksLabel(asks);
+    const others = ASKS.filter(a => !asks.includes(a));
+    let wrong;
+    if (asks.length === 2) {
+      // 片方だけの答えは必ず入れる（両方を求める設問で、片方しか書かない失点を見つける）
+      const swapped = [];
+      others.forEach(o => { swapped.push(asksLabel([asks[0], o])); swapped.push(asksLabel([o, asks[1]])); });
+      wrong = [asks[0], asks[1], shuffle(swapped, rand)[0]];
+    } else {
+      wrong = shuffle(others, rand).slice(0, 3);
+    }
+    return shuffle([right].concat(wrong), rand);
+  }
+
+  function causeCorrect(q, tag) { return !!q.tagHint && tag === q.tagHint; }
+
+  function evidenceCorrect(q, picks) {
+    const want = new Set(q.evidence || []);
+    const got = new Set(picks || []);
+    return want.size > 0 && want.size === got.size && [...want].every(n => got.has(n));
+  }
+
+  // 模範答案を要点部分とそれ以外に区切る（位置順）
+  function modelSegments(model, spans) {
+    const pos = spanPositions(model, spans, (spans || []).length) || [];
+    const out = [];
+    let at = 0;
+    pos.forEach(p => {
+      if (p.start > at) out.push({ text: model.slice(at, p.start), point: null });
+      out.push({ text: model.slice(p.start, p.end), point: p.point });
+      at = p.end;
+    });
+    if (at < model.length) out.push({ text: model.slice(at), point: null });
+    return out;
+  }
+
+  function clozeAnswer(segments, fills) {
+    return segments.map(s => (s.point === null ? s.text : String((fills || [])[s.point] ?? '').trim())).join('');
+  }
+
+  function effGrade(item) { return item.grader || item.self; }
+  function isDowngrade(item) { return !!item.grader && GRADE_RANK[item.grader] < GRADE_RANK[item.self]; }
+  // タップの正誤で「不正解」と記録されたものが無い（古い記録は正誤が無いので通す）
+  function noTapMiss(item) { return item.asksOk !== false && item.causeOk !== false && item.evidenceOk !== false; }
+
+  // 確認つきの○：実効判定が○で、その型で求めるタップがすべて正解
+  function verifiedOk(item, q) {
+    if (effGrade(item) !== '○' || item.asksOk !== true) return false;
+    if (q && q.type === '誤答添削' && item.causeOk !== true) return false;
+    if (q && q.type === '事例' && item.evidenceOk !== true) return false;
+    return true;
+  }
+
+  // 本質説明の解き方。初回・直近が×・差し込みは穴埋め、それ以外は白紙
+  function outputMode(q, history, forceCloze) {
+    if (!q || q.type !== '本質説明') return null;
+    if (forceCloze) return 'cloze';
+    const mine = history.filter(h => h.oid === q.id).sort(byTs);
+    if (!mine.length) return 'cloze';
+    return effGrade(mine[mine.length - 1]) === '×' ? 'cloze' : 'blank';
+  }
+
+  // 卒業に数える記録：白紙で、実効判定○、タップの不正解なし
+  function countsForMastery(h) { return effGrade(h) === '○' && h.mode !== 'cloze' && noTapMiss(h); }
+
+  // 1問の再出題の状態。卒業に数える記録が2回続いたら出さない
+  function outputStatus(oid, history, todayStr) {
+    const mine = history.filter(h => h.oid === oid).sort(byTs);
+    if (!mine.length) return { state: 'new', due: null };
+    const last = mine[mine.length - 1];
+    if (mine.length >= 2 && countsForMastery(last) && countsForMastery(mine[mine.length - 2])) return { state: 'mastered', due: null };
+    const days = isDowngrade(last) ? DOWNGRADE_INTERVAL : (OUTPUT_INTERVALS[effGrade(last)] || 1);
+    const due = addDays(localDayOf(last.ts), days);
+    return { state: due <= todayStr ? 'due' : 'waiting', due };
+  }
+
+  // ---------- 段階化：分野×段階の進級 ----------
+  const PROMOTE = {
+    themes: 3, asksWindow: 10, asksMin: 5, asksRate: 0.8,
+    judgeWindow: 6, judgeOk: 4, judgeMastered: 2,
+    caseWindow: 5, caseEvidenceRate: 0.8, caseOk: 3,
+    stallCount: 10, stallMisses: 3, penaltyDays: 14, penaltyCount: 2,
+  };
+
+  function isMastered(oid, items) { return outputStatus(oid, items, '9999-12-31').state === 'mastered'; }
+
+  // ある時点（dayStr）での、各段階の基準の状況
+  function stageCheck(active, qmap, items, dayStr) {
+    const from = addDays(dayStr, -(PROMOTE.penaltyDays - 1));
+    const downs = items.filter(h => { const d = localDayOf(h.ts); return isDowngrade(h) && d >= from && d <= dayStr; }).length;
+    const penalty = downs >= PROMOTE.penaltyCount ? 1 : 0;
+    const qOf = h => qmap.get(h.oid);
+    const ofStage = s => active.filter(q => stageOf(q) === s);
+
+    const s1 = ofStage(1);
+    const themeList = [...new Set(s1.map(q => q.theme))];
+    const doneThemes = themeList.filter(t => s1.some(q => q.theme === t && isMastered(q.id, items))).length;
+    const asksRec = items.filter(h => typeof h.asksOk === 'boolean').slice(-PROMOTE.asksWindow);
+    const asksRate = asksRec.length ? asksRec.filter(h => h.asksOk).length / asksRec.length : null;
+    const themes = { done: doneThemes, total: themeList.length, need: Math.min(themeList.length, Math.min(PROMOTE.themes, themeList.length) + penalty) };
+    const asks = { rate: asksRate, count: asksRec.length };
+
+    const j = items.filter(h => qOf(h) && stageOf(qOf(h)) === 2).slice(-PROMOTE.judgeWindow);
+    const judge = {
+      ok: j.filter(h => verifiedOk(h, qOf(h))).length, count: j.length, need: PROMOTE.judgeOk + penalty,
+      mastered: ofStage(2).filter(q => isMastered(q.id, items)).length,
+    };
+
+    const c = items.filter(h => qOf(h) && stageOf(qOf(h)) === 3).slice(-PROMOTE.caseWindow);
+    const cases = {
+      ok: c.filter(h => verifiedOk(h, qOf(h))).length, count: c.length, need: PROMOTE.caseOk + penalty,
+      min: Math.min(PROMOTE.caseWindow, ofStage(3).length),
+      evidenceRate: c.length ? c.filter(h => h.evidenceOk === true).length / c.length : null,
+    };
+
+    const pass = {
+      1: themes.done >= themes.need && asks.count >= PROMOTE.asksMin && asks.rate >= PROMOTE.asksRate,
+      2: judge.ok >= judge.need && judge.mastered >= PROMOTE.judgeMastered,
+      3: cases.count >= cases.min && cases.evidenceRate !== null && cases.evidenceRate >= PROMOTE.caseEvidenceRate && cases.ok >= cases.need,
+    };
+    return { penalty, themes, asks, judge, cases, pass };
+  }
+
+  // 分野の今の段階。記録を時刻順に再生し、各記録のあと（と今日）に基準を満たせば上げる（下げない）
+  function fieldProgress(field, questions, history, todayStr) {
+    const qmap = new Map(questions.map(q => [q.id, q]));
+    const active = questions.filter(q => q.field === field && q.status === 'active');
+    const has = s => active.some(q => stageOf(q) === s);
+    const nextStage = s => { while (s <= 3 && !has(s)) s++; return s; };
+    const items = history.filter(h => { const q = qmap.get(h.oid); return q && q.field === field; }).sort(byTs);
+    let stage = nextStage(1);
+    let start = 0;
+    const climb = (upto, dayStr, at) => {
+      while (stage <= 3 && stageCheck(active, qmap, upto, dayStr).pass[stage]) { stage = nextStage(stage + 1); start = at; }
+    };
+    items.forEach((h, i) => climb(items.slice(0, i + 1), localDayOf(h.ts), i + 1));
+    climb(items, todayStr, items.length);
+
+    const now = stageCheck(active, qmap, items, todayStr);
+    const desk = stage > 3;
+    const since = items.slice(start);
+    const sinceStage = since.filter(h => h.asksOk !== undefined).length;
+    const tail = since.slice(-PROMOTE.stallMisses);
+    const stalled = !desk && (sinceStage >= PROMOTE.stallCount || (tail.length === PROMOTE.stallMisses && tail.every(h => effGrade(h) === '×')));
+    return {
+      field, label: categoryLabel(field), stage: Math.min(stage, 3), desk, stalled, penalty: now.penalty, sinceStage,
+      themes: now.themes, asks: now.asks, judge: now.judge, cases: now.cases,
+    };
+  }
+
+  function weekStart(dateStr) {
+    const [y, m, d] = dateStr.split('-').map(Number);
+    return addDays(dateStr, -((new Date(y, m - 1, d).getDay() + 6) % 7));
+  }
+
+  // 今日の件数と今週（月曜始まり）の分数
+  function outputUsage(history, todayStr, limit) {
+    const from = weekStart(todayStr);
+    let doneToday = 0;
+    let weekSeconds = 0;
+    history.forEach(h => {
+      const day = localDayOf(h.ts);
+      if (day === todayStr) doneToday++;
+      if (day >= from && day <= todayStr) weekSeconds += h.seconds || 0;
+    });
+    const capped = weekSeconds >= OUTPUT_WEEK_SECONDS;
+    return { doneToday, weekSeconds, remaining: capped ? 0 : Math.max(0, limit - doneToday), capped };
+  }
+
+  // 出題：①期限の来た復習（解放済みの段階、最大3枠）②停滞した分野への差し込み（1日1問）
+  // ③各分野の今の段階の新問（対象分野を先に、最近解いていない分野から1問ずつ）④余った枠に残りの復習
+  const DUE_SLOTS = 3;
+  function cmpStr(a, b) { return a < b ? -1 : a > b ? 1 : 0; }
+
+  function planOutput(questions, history, todayStr, n, opts) {
+    opts = opts || {};
+    const rand = opts.rand || Math.random;
+    n = Math.max(0, n);
+    const qmap = new Map(questions.map(q => [q.id, q]));
+    const active = questions.filter(q => q.status === 'active');
+    const sortedHist = history.slice().sort(byTs);
+    const todays = sortedHist.filter(h => localDayOf(h.ts) === todayStr);
+    const doneToday = new Set(todays.map(h => h.oid));
+    const themes = new Set(todays.map(h => qmap.get(h.oid)).filter(Boolean).map(q => q.theme));
+    const lastTs = new Map();
+    const fieldLast = new Map();
+    const lastInField = new Map();
+    sortedHist.forEach(h => {
+      lastTs.set(h.oid, h.ts);
+      const q = qmap.get(h.oid);
+      if (q) { fieldLast.set(q.field, h.ts); lastInField.set(q.field, q); }
+    });
+    const fields = [...new Set(active.map(q => q.field))];
+    const progress = new Map(fields.map(f => [f, fieldProgress(f, questions, history, todayStr)]));
+    const status = new Map(active.map(q => [q.id, outputStatus(q.id, history, todayStr)]));
+    const unlocked = q => { const p = progress.get(q.field); return p.desk || stageOf(q) <= p.stage; };
+    const picked = [];
+    let inject = null;
+    const ok = q => !doneToday.has(q.id) && !picked.includes(q.id) && !themes.has(q.theme);
+    const add = q => { picked.push(q.id); themes.add(q.theme); };
+    const byLast = (a, b) => cmpStr(lastTs.get(a.id) || '', lastTs.get(b.id) || '') || cmpStr(a.id, b.id);
+
+    // ① 期限の来た復習
+    const due = active.filter(q => unlocked(q) && status.get(q.id).state === 'due')
+      .sort((a, b) => cmpStr(status.get(a.id).due, status.get(b.id).due) || cmpStr(a.id, b.id));
+    const restDue = [];
+    due.forEach(q => { if (picked.length < Math.min(n, DUE_SLOTS) && ok(q)) add(q); else restDue.push(q); });
+
+    const isTarget = f => STAGE_FIELDS.includes(f);
+    const catIdx = f => CATEGORIES.findIndex(c => c.key === f);
+    const order = fields.slice().sort((a, b) => (isTarget(b) - isTarget(a)) || cmpStr(fieldLast.get(a) || '', fieldLast.get(b) || '') || catIdx(a) - catIdx(b));
+
+    // ② 停滞した分野へ、直近と同じテーマの本質を1問（穴埋めで出す）
+    if (!opts.injectedToday && picked.length < n) {
+      for (const f of order) {
+        if (!progress.get(f).stalled) continue;
+        const lastTheme = lastInField.has(f) ? lastInField.get(f).theme : null;
+        const cands = active.filter(q => q.field === f && stageOf(q) === 1 && ok(q))
+          .sort((a, b) => ((b.theme === lastTheme) - (a.theme === lastTheme)) || byLast(a, b));
+        if (cands.length) { add(cands[0]); inject = cands[0].id; break; }
+      }
+    }
+
+    // ③ 分野ごとの待ち行列
+    const queues = new Map(order.map(f => {
+      const p = progress.get(f);
+      const fq = active.filter(q => q.field === f);
+      const st = q => status.get(q.id).state;
+      if (p.desk) return [f, shuffle(fq.filter(q => st(q) === 'new'), rand).sort((a, b) => stageOf(b) - stageOf(a))];
+      const cur = shuffle(fq.filter(q => stageOf(q) === p.stage && st(q) === 'new'), rand);
+      const lower = shuffle(fq.filter(q => stageOf(q) < p.stage && st(q) === 'new'), rand).sort((a, b) => stageOf(b) - stageOf(a));
+      let list = cur.concat(lower);
+      // 今の段階に新問も期限の復習も無ければ、解いた問題を古い順におさらい（行き止まりにしない）
+      if (!cur.length && !fq.some(q => stageOf(q) === p.stage && st(q) === 'due')) {
+        list = list.concat(fq.filter(q => stageOf(q) === p.stage && st(q) !== 'new' && st(q) !== 'due').sort(byLast));
+      }
+      return [f, list];
+    }));
+    const roundRobin = fs => {
+      let moved = true;
+      while (picked.length < n && moved) {
+        moved = false;
+        for (const f of fs) {
+          if (picked.length >= n) break;
+          const list = queues.get(f);
+          while (list.length) {
+            const q = list.shift();
+            if (ok(q)) { add(q); moved = true; break; }
+          }
+        }
+      }
+    };
+    roundRobin(order.filter(isTarget));
+    roundRobin(order.filter(f => !isTarget(f)));
+
+    // ④ 余った枠に残りの復習
+    restDue.forEach(q => { if (picked.length < n && ok(q)) add(q); });
+    return { ids: picked, inject };
+  }
+
+  function selectOutput(questions, history, todayStr, n, rand) {
+    return planOutput(questions, history, todayStr, n, { rand }).ids;
+  }
+
+  // 今日始めた午後ミニで、もう差し込みをしたか
+  function injectedOn(sets, todayStr) {
+    return sets.some(s => s && s.kind === 'output' && !!s.inject && localDayOf(s.startedAt) === todayStr);
+  }
+
+  // 前日以前に始めて終わっていないセット
+  function staleOutputSet(set, todayStr) {
+    return !!set && set.kind === 'output' && set.status === 'active' && localDayOf(set.startedAt) !== todayStr;
+  }
+
+  // 各問題の直近の記録に「あやしい」印があるもの
+  function outputFlagged(history) {
+    const last = new Map();
+    history.slice().sort(byTs).forEach(h => last.set(h.oid, h));
+    const out = new Set();
+    last.forEach((h, oid) => { if (h.flag) out.add(oid); });
+    return out;
+  }
+
+  function buildOutputRows(history, omap) {
+    return history.slice().sort(byTs).map(h => {
+      const q = omap.get(h.oid);
+      return {
+        datetime: fmtDateTime(h.ts), kind: 'mini', questionId: h.oid,
+        type: q ? q.type : '', basedOn: q ? q.basedOn : '',
+        self: h.self, tags: (h.tags || []).slice(), seconds: h.seconds, flagged: !!h.flag,
+        field: q ? q.field : '', stage: q ? stageOf(q) : null, mode: h.mode || '',
+        verified: !!q && verifiedOk(h, q), grader: h.grader || '',
+      };
+    });
+  }
+
+  const OUTPUT_CSV_HEADER = ['日時', '種別', '問題ID', 'type', 'basedOn', '自己採点', 'タグ', '秒数', '印', '分野', '段階', 'モード', '確認つき', 'grader'];
+  const MODE_LABELS = { cloze: '穴埋め', blank: '白紙' };
+
+  function outputToCSV(rows) {
+    const lines = [OUTPUT_CSV_HEADER.join(',')];
+    rows.forEach(r => lines.push([
+      r.datetime, r.kind, r.questionId, r.type, r.basedOn, r.self, (r.tags || []).join('/'), r.seconds, r.flagged ? 'あり' : 'なし',
+      r.field || '', r.stage ? STAGE_LABELS[r.stage] : '', MODE_LABELS[r.mode] || '', r.verified ? 'はい' : 'いいえ', r.grader || '',
+    ].map(csvCell).join(',')));
+    return lines.join('\r\n') + '\r\n';
+  }
+
+  // grader に渡す答案：since 以降で判定がまだのもの。進級の根拠になる確認つき○を優先し、△×を足す（時刻順）
+  const GRADER_MAX = 10;
+  function pickForGrader(history, sinceStr, qmap, max) {
+    const cap = max === undefined ? GRADER_MAX : Math.max(0, max);
+    const recent = history.filter(h => localDayOf(h.ts) >= sinceStr && !h.grader).sort(byTs).reverse();
+    const oks = recent.filter(h => verifiedOk(h, qmap.get(h.oid)) && qmap.has(h.oid));
+    const misses = recent.filter(h => h.self !== '○');
+    return oks.concat(misses).slice(0, cap).sort(byTs);
+  }
+
+  // 1問の grader 判定を付ける（grade が null なら外す）。新しいセットを返す
+  function applyGrader(set, ts, grade) {
+    const items = (set.items || []).map(it => {
+      if (it.ts !== ts) return it;
+      const out = Object.assign({}, it);
+      if (grade === null) delete out.grader;
+      else if (SELF_GRADES.includes(grade)) out.grader = grade;
+      return out;
+    });
+    return Object.assign({}, set, { items });
+  }
+
+  // grader の判定を入れる一覧：since 以降（判定済みも含む）を新しい順に max 件
+  const GRADER_INPUT_DAYS = 14;
+  const GRADER_INPUT_MAX = 30;
+  function graderInputs(history, sinceStr, max) {
+    const cap = max === undefined ? GRADER_INPUT_MAX : Math.max(0, max);
+    return history.filter(h => localDayOf(h.ts) >= sinceStr).sort(byTs).reverse().slice(0, cap);
+  }
+
+  // 1問の手順：観点 →（誤答添削）失点理由 →（事例）根拠 →（本質の初回の穴埋め）worked example → 記述
+  function outputSteps(q, mode, firstTime) {
+    const steps = ['asks'];
+    if (q.type === '誤答添削') steps.push('cause');
+    if (q.type === '事例') steps.push('evidence');
+    if (q.type === '本質説明' && mode === 'cloze' && firstTime) steps.push('example');
+    steps.push('write');
+    return steps;
+  }
+
+  const GRADER_LEAD ='短い記述答案の第二意見です。要点との照合と観点ズレの有無を見てください。';
+
+  function graderMarkdown(items, omap) {
+    const out = [GRADER_LEAD];
+    items.forEach((h, i) => {
+      const q = omap.get(h.oid);
+      out.push('', '## ' + (i + 1) + '. ' + h.oid + '（' + (q ? q.type : '問題データなし') + '）');
+      if (q) {
+        out.push('問題文：' + q.prompt);
+        if (q.givenAnswer) out.push('直す対象：' + q.givenAnswer);
+        out.push('字数制限：' + q.limit + '字');
+      }
+      if (q && q.type === '事例' && Array.isArray(q.case)) {
+        out.push('事例：');
+        q.case.forEach((s, j) => out.push('（' + (j + 1) + '）' + s));
+        if (Array.isArray(h.evidencePick)) {
+          const nums = a => a.slice().sort((x, y) => x - y).map(n => n + 1).join('・');
+          out.push('根拠：選んだ文 ' + nums(h.evidencePick) + '／正しい文 ' + nums(q.evidence) + '（' + (h.evidenceOk ? '正解' : '不正解') + '）');
+        }
+      }
+      if (q && q.type === '本質説明' && MODE_LABELS[h.mode]) out.push('解き方：' + MODE_LABELS[h.mode]);
+      if (typeof h.asksOk === 'boolean') out.push('観点タップ：' + (h.asksOk ? '正解' : '不正解'));
+      if (typeof h.causeOk === 'boolean') out.push('失点理由タップ：' + (h.causeOk ? '正解' : '不正解'));
+      out.push('自分の答案：' + h.answer);
+      if (q) { out.push('模範の要点：'); q.points.forEach(p => out.push('- ' + p)); }
+      out.push('自己採点：' + h.self, 'タグ：' + ((h.tags && h.tags.length) ? h.tags.join('、') : 'なし'));
+    });
+    return out.join('\n') + '\n';
+  }
+
   g.A2Logic = {
     MOCK_SIZE, MOCK_MINUTES, allocateByShare, selectMock, gradeMock, mockVerdict,
     mockHistory, mockSummary, mockReadiness, remainingMs,
+    TAGS, tagsFor, MEMO_MAX, ANSWER_MAX, TAG_MAX_LEN, TAG_MAX_COUNT, applyAttemptNote, tagCounts,
+    ASKS, STAGE_FIELDS, STAGE_LABELS, stageOf, asksLabel, asksChoices, causeCorrect, evidenceCorrect,
+    modelSegments, clozeAnswer, effGrade, isDowngrade, verifiedOk, outputMode, PROMOTE, fieldProgress, planOutput, injectedOn, GRADER_MAX, applyGrader,
+    GRADER_INPUT_DAYS, GRADER_INPUT_MAX, graderInputs, outputSteps, MODE_LABELS,
+    OUTPUT_TYPES, OUTPUT_LIMIT_CHOICES, OUTPUT_DEFAULT_LIMIT, OUTPUT_WEEK_SECONDS, OUTPUT_INTERVALS, OUTPUT_LOG_FORMAT,
+    charCount, validateOutputQuestions, outputHistory, selfGrade, outputStatus, outputUsage, selectOutput,
+    staleOutputSet, outputFlagged, buildOutputRows, outputToCSV, pickForGrader, graderMarkdown, localDayOf,
+    PASS_SCORE, maintenanceMode, dailyGoalFor, sourceShort, sourceFull,
     CATEGORIES, INTERVALS, REMOVE_AFTER_STREAK,
     today, addDays, categoryLabel, updateReview, selectSet, computeStats,
     buildLogRows, toCSV, fmtDateTime, fileStamp, shuffle, sanitizeBackup,

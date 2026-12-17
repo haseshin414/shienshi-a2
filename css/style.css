@@ -104,6 +104,7 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round
 
 /* ---------- カード ---------- */
 .card {
+  min-width: 0;
   margin: 12px 0 0;
   padding: 18px 20px;
   background: var(--card);
@@ -391,6 +392,10 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round
 .date-input {
   display: block;
   width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  -webkit-appearance: none;
+  appearance: none;
   min-height: 56px;
   margin-top: 10px;
   padding: 10px 16px;
@@ -403,6 +408,9 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round
   font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
+/* iPhoneの日付欄は中央寄せで幅からはみ出すことがあるので左寄せにする */
+.date-input::-webkit-date-and-time-value { text-align: left; }
+.seg.seg-3 { grid-template-columns: repeat(3, 1fr); }
 .seg { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin-top: 10px; padding: 4px; border-radius: 999px; background: #ebe8df; }
 .seg-btn { min-height: 46px; border: 0; border-radius: 999px; background: transparent; font-size: 16px; font-weight: 700; color: var(--sub); font-variant-numeric: tabular-nums; }
 .seg-btn.is-on { background: var(--ink); color: var(--paper); }
@@ -510,10 +518,167 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round
 .is-ready-text { color: var(--signal); font-weight: 700; }
 .mock-chart { position: relative; display: flex; align-items: flex-end; gap: 8px; height: 140px; margin: 16px 0 30px; border-bottom: 1.5px solid var(--line-strong); }
 .mock-line { position: absolute; left: 0; right: 0; bottom: 0; border-top: 1px dashed var(--line-strong); pointer-events: none; }
-.mock-line.is-80 { border-top-color: var(--signal); }
+.mock-line.is-pass { border-top-color: var(--signal); }
 .mock-line span { position: absolute; right: 0; top: -18px; font-size: 11px; color: var(--faint); }
-.mock-line.is-80 span { color: var(--signal); }
+.mock-line.is-pass span { color: var(--signal); }
 .mock-col { position: relative; flex: 1; max-width: 36px; height: 100%; display: flex; align-items: flex-end; }
 .mock-bar { width: 100%; height: 0; border-radius: 6px 6px 0 0; background: var(--ink); transition: height .5s cubic-bezier(.2, .8, .2, 1); }
 .mock-bar.is-ready { background: var(--signal); }
 .mock-n { position: absolute; left: 0; right: 0; bottom: -22px; text-align: center; font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; }
+
+/* ---------- アプリ内の確認 ---------- */
+.dialog-back {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(20, 20, 19, .45);
+}
+.dialog { width: 100%; max-width: 420px; padding: 22px 22px 18px; border-radius: var(--r); background: var(--card); box-shadow: 0 12px 40px rgba(0, 0, 0, .2); }
+.dialog-msg { white-space: pre-line; font-size: 17px; font-weight: 700; line-height: 1.7; }
+.dialog-btns { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
+
+/* ---------- 原因タグ・一言メモ ---------- */
+.notecard { margin-top: 14px; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.chip {
+  min-height: 40px;
+  padding: 4px 14px;
+  border: 1.5px solid var(--line-strong);
+  border-radius: 999px;
+  background: transparent;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--sub);
+}
+.chip.is-hint { border-style: dashed; border-color: var(--signal); }
+.chip[aria-pressed="true"] { border-style: solid; border-color: var(--ink); background: var(--ink); color: var(--paper); }
+.memo-input, .answer-input {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  margin-top: 12px;
+  padding: 10px 14px;
+  border: 1.5px solid var(--line-strong);
+  border-radius: 12px;
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+  font-size: 17px;
+}
+.answer-input { margin-top: 16px; min-height: 120px; resize: vertical; line-height: 1.7; background: var(--card); }
+.counter { margin-top: 4px; text-align: right; font-size: 14px; color: var(--sub); font-variant-numeric: tabular-nums; }
+.counter.is-over { color: var(--ng); font-weight: 700; }
+.cause { display: grid; grid-template-columns: 7.5em minmax(0, 1fr) auto; align-items: center; gap: 12px; margin-top: 10px; font-size: 15px; font-weight: 700; }
+.cause .meter { margin: 0; }
+.cause .num b { font-size: 20px; }
+
+/* ---------- 午後ミニ ---------- */
+.done-note { margin-top: 12px; padding: 14px 18px; border-radius: var(--r); background: var(--ok-soft); color: var(--ok); font-weight: 700; text-align: center; }
+.given { margin-top: 14px; padding: 12px 16px; border-radius: 12px; background: var(--ng-soft); }
+.given .label { color: var(--ng); }
+.answer-text { margin-top: 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.card.model { border-color: var(--ok); background: var(--ok-soft); }
+.points { display: flex; flex-direction: column; gap: 8px; }
+.point {
+  width: 100%;
+  min-height: 52px;
+  padding: 10px 16px 10px 44px;
+  position: relative;
+  border: 1.5px solid var(--line);
+  border-radius: 14px;
+  background: var(--card);
+  font-size: 16px;
+  font-weight: 700;
+  text-align: left;
+}
+.point::before { content: ""; position: absolute; left: 14px; top: 50%; width: 18px; height: 18px; margin-top: -9px; border: 1.5px solid var(--line-strong); border-radius: 5px; }
+.point[aria-pressed="true"] { border-color: var(--ok); background: var(--ok-soft); }
+.point[aria-pressed="true"]::before { border-color: var(--ok); background: var(--ok); }
+.self-grade { margin-top: 14px; font-size: 18px; font-weight: 700; }
+.self-grade b { font-size: 28px; margin-left: 6px; }
+.self-grade.is-ok b, .okc { color: var(--ok); }
+.self-grade.is-mid b, .midc { color: #a86a00; }
+.self-grade.is-ng b { color: var(--ng); }
+.dot.mid { background: #d49a2a; }
+.out-score { margin-top: 18px; font-size: 32px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.li-sub { display: block; margin-top: 4px; font-size: 15px; color: var(--sub); }
+
+/* ---------- 午後ミニの段階化 ---------- */
+:root {
+  --pt0: #2f5fb3; --pt0-soft: #e5edfb;
+  --pt1: #7a3fa0; --pt1-soft: #f1e8f7;
+  --pt2: #0f7d7d; --pt2-soft: #e2f3f3;
+}
+/* 要点ごとの色（模範答案・要点ボタン・穴埋め欄で共通） */
+.seg-pt { padding: 1px 2px; border-radius: 4px; color: inherit; font-weight: 700; }
+.seg-pt.pt-0 { background: var(--pt0-soft); box-shadow: inset 0 -2px 0 var(--pt0); }
+.seg-pt.pt-1 { background: var(--pt1-soft); box-shadow: inset 0 -2px 0 var(--pt1); }
+.seg-pt.pt-2 { background: var(--pt2-soft); box-shadow: inset 0 -2px 0 var(--pt2); }
+.pt-mark.pt-0 { border-left: 6px solid var(--pt0); }
+.pt-mark.pt-1 { border-left: 6px solid var(--pt1); }
+.pt-mark.pt-2 { border-left: 6px solid var(--pt2); }
+.worked-points { margin: 12px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+.worked-points li { padding: 4px 12px; background: var(--card); border-radius: 8px; font-size: 16px; font-weight: 700; }
+
+/* 事例の本文 */
+.case-list { margin: 10px 0 12px; padding: 12px 16px 12px 40px; border-radius: 12px; background: var(--card); border: 1px solid var(--line); font-size: 16px; line-height: 1.75; }
+.case-list li + li { margin-top: 4px; }
+.case-taps { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+.case-sent {
+  display: flex; gap: 10px; align-items: flex-start; width: 100%;
+  padding: 10px 14px; border: 1.5px solid var(--line-strong); border-radius: 12px;
+  background: var(--card); font-size: 16px; line-height: 1.7; text-align: left;
+}
+.case-no { flex: 0 0 auto; min-width: 1.6em; font-weight: 700; color: var(--sub); font-variant-numeric: tabular-nums; }
+
+/* 観点・失点理由・根拠のタップ */
+.tapcard { margin-top: 14px; }
+.taps { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+.tap {
+  min-height: 52px; padding: 8px 12px; border: 1.5px solid var(--line-strong); border-radius: 14px;
+  background: var(--card); font-size: 16px; font-weight: 700;
+}
+.tap[disabled], .tapchip[disabled], .case-sent[disabled] { cursor: default; opacity: 1; }
+.tap.is-right, .tapchip.is-right, .case-sent.is-right { border-color: var(--ok); background: var(--ok-soft); color: var(--ok); }
+.tap.is-wrong, .tapchip.is-wrong, .case-sent.is-wrong { border-color: var(--ng); background: var(--ng-soft); color: var(--ng); }
+.tap.is-answer, .tapchip.is-answer, .case-sent.is-answer { border-style: dashed; border-color: var(--ok); color: var(--ok); }
+.tap-result { margin-top: 12px; font-weight: 700; }
+.tap-result.is-ok { color: var(--ok); }
+.tap-result.is-ng { color: var(--ng); }
+.tap-list { margin: 8px 0 0; padding: 0; list-style: none; font-size: 16px; }
+.tap-list li + li { margin-top: 4px; }
+
+/* 穴埋め */
+.mode-line { margin-top: 14px; font-size: 15px; color: var(--sub); }
+.cloze { margin-top: 10px; padding: 14px 16px; border-radius: 12px; background: var(--card); border: 1px solid var(--line); line-height: 2.4; overflow-wrap: anywhere; }
+.cloze-input {
+  max-width: 100%; margin: 0 2px; padding: 2px 8px; border: 0; border-bottom: 2px solid var(--line-strong);
+  border-radius: 6px 6px 0 0; color: var(--ink); font: inherit; font-size: 17px; line-height: 1.5;
+}
+.cloze-input.pt-0 { background: var(--pt0-soft); border-bottom-color: var(--pt0); }
+.cloze-input.pt-1 { background: var(--pt1-soft); border-bottom-color: var(--pt1); }
+.cloze-input.pt-2 { background: var(--pt2-soft); border-bottom-color: var(--pt2); }
+
+/* ホームの段階表示 */
+.stage-card { margin-top: 14px; }
+.stage-head { padding-top: 16px; }
+.stage-row { padding: 12px 0 14px; }
+.stage-line { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 16px; }
+.stage-steps { display: inline-flex; gap: 4px; }
+.stage-step { padding: 2px 10px; border-radius: 999px; border: 1.5px solid var(--line-strong); font-size: 13px; font-weight: 700; color: var(--faint); }
+.stage-step.is-done { border-color: var(--ok); background: var(--ok-soft); color: var(--ok); }
+.stage-step.is-cur { border-color: var(--ink); background: var(--ink); color: var(--paper); }
+.stage-row.is-desk .stage-detail { color: var(--ok); font-weight: 700; }
+.stage-warn { color: var(--signal); font-weight: 700; }
+
+/* grader の判定入力 */
+.grade-row { padding: 12px 0; }
+.grade-meta { font-size: 14px; color: var(--sub); }
+.grade-answer { margin-top: 2px; font-size: 15px; overflow-wrap: anywhere; }
+.grade-btns { display: flex; gap: 8px; margin-top: 8px; }
+.grade-btn { min-width: 52px; min-height: 44px; border: 1.5px solid var(--line-strong); border-radius: 12px; background: var(--card); font-size: 18px; font-weight: 700; }
+.grade-btn[aria-pressed="true"] { border-color: var(--ink); background: var(--ink); color: var(--paper); }
+.grade-empty { padding: 12px 0; }
