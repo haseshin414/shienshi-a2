@@ -88,6 +88,21 @@
       });
     }
 
+    // 段0（字句）を始める／進み具合を保存する。途中の印は午後ミニとは別の activeLexId
+    startLex(set) {
+      return this.run(['sets', 'meta'], 'readwrite', tx => {
+        tx.objectStore('sets').put(set);
+        tx.objectStore('meta').put({ key: 'activeLexId', value: set.id });
+      });
+    }
+
+    saveLex(set, finished) {
+      return this.run(['sets', 'meta'], 'readwrite', tx => {
+        tx.objectStore('sets').put(set);
+        if (finished) tx.objectStore('meta').delete('activeLexId');
+      });
+    }
+
     startSet(set, previousToAbandon) {
       return this.run(['sets', 'meta'], 'readwrite', tx => {
         if (previousToAbandon) tx.objectStore('sets').put(previousToAbandon);

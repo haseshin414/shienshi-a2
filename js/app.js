@@ -37,6 +37,12 @@
     outDraft: null,
     cardMap: new Map(),
     cardError: null,
+    // 段0（字句）
+    lexItems: [],
+    lexMap: new Map(),
+    lexError: null,
+    lex: null,
+    lexDraft: null,
   };
 
   // ---------- 共通 ----------
@@ -211,14 +217,15 @@
       <section class="card">
         <h2 class="label">午後ミニの1日の上限</h2>
         ${segmented('outputLimit', L.OUTPUT_LIMIT_CHOICES, s.outputLimit, v => v + '問')}
-        <p class="note">週${Math.round(L.OUTPUT_WEEK_SECONDS / 60)}分までで止まります。残りの時間は机で科目Bを。</p>
+        <p class="note">週${Math.round(L.OUTPUT_WEEK_SECONDS / 60)}分までで止まります（段0 字句の時間も含めます）。残りの時間は机で科目Bを。</p>
+        <p class="note" data-id="lexnote">段0 字句はこの問題数には数えず、別に1日${L.LEX_DAILY}問までです。</p>
       </section>
       <section class="card" data-id="scope">
         <h2 class="label">午後ミニの出題範囲</h2>
         ${segmented('outputMustOnly', SCOPE_CHOICES, s.outputMustOnly, v => (v ? '必だけ' : '必と準'))}
         <p class="note">時間がない時期は「必だけ」に。新しい問題とおさらいを「必」の印の問題に絞ります（期限の来た復習は準も出ます）。</p>
       </section>
-      <p class="note center">収録 ${state.questions.length}問　・　午後ミニ ${state.outputs.filter(q => q.status === 'active').length}問</p>
+      <p class="note center">収録 ${state.questions.length}問　・　午後ミニ ${state.outputs.filter(q => q.status === 'active').length}問　・　段0 字句 ${state.lexItems.length}問</p>
       <p class="note center" data-id="credit">問題文の出典：IPA 情報処理安全確保支援士試験 午前Ⅱの過去問題。解説と午後ミニはこのアプリのオリジナルです。</p>
     `, 'settings');
   }
@@ -258,6 +265,25 @@
     const n = L.planOutput(state.outputs, hist, today, u.remaining, { injectedToday: L.injectedOn(sets, today), mustOnly: state.settings.outputMustOnly === 1 }).ids.length;
     if (!n) return `<p class="note" data-id="outputnone">今日出せる午後ミニはありません（復習の日を待っています）。</p>${usage}`;
     return `<button class="btn secondary" data-act="outstart">午後ミニ ${n}問</button>${usage}`;
+  }
+
+  // ホームの段0（字句）欄。1日の件数は午後ミニとは別枠、週の時間は共有
+  function lexBlock(sets, activeLex, today) {
+    if (state.outputError) return '';
+    if (state.lexError) return `<p class="note" data-id="lexerror">段0 字句は今使えません（${esc(state.lexError)}）</p>`;
+    if (!state.lexItems.length) return '';
+    const hist = L.outputHistory(sets);
+    const u = L.lexUsage(hist, today);
+    const usage = `<p class="note" data-id="lexusage">段0 字句 今日 ${u.doneToday}/${L.LEX_DAILY}問（週の時間は午後ミニと共有）</p>`;
+    if (u.remaining === 0) {
+      return `<p class="note" data-id="lexdone">${u.capped ? '今週の午後ミニの時間を使い切りました。段0もここまで。' : '段0は今日ここまで。'}</p>${usage}`;
+    }
+    if (activeLex) {
+      return `<button class="btn secondary" data-act="lexresume">段0 字句のつづき<small>${activeLex.index + 1}問目 / ${activeLex.qids.length}</small></button>${usage}`;
+    }
+    const n = L.planLex(state.lexItems, hist, today, Math.min(L.LEX_SET_SIZE, u.remaining)).length;
+    if (!n) return `<p class="note" data-id="lexnone">今日出せる段0はありません（復習の日を待っています）。</p>${usage}`;
+    return `<button class="btn secondary" data-act="lexstart">段0 字句 ${n}問<small>用語の穴埋め　選択 → 記入</small></button>${usage}`;
   }
 
   // ホームの「午後ミニの段階」：対象分野ごとの段階と進み具合
@@ -311,6 +337,7 @@
 
   async function showCards() {
     const hist = L.outputHistory(await db.getAll('sets'));
+    const lexProg = L.lexThemeProgress(state.lexItems, hist);
     const blocks = L.STAGE_FIELDS.map(f => {
       const cards = [...state.cardMap.values()].filter(c => c.field === f)
         .sort((a, b) => (themeRank(a.theme) === '準') - (themeRank(b.theme) === '準'));
@@ -319,7 +346,8 @@
         <div class="card list">${cards.map(c => {
           const qs = state.outputs.filter(q => q.theme === c.theme && q.status === 'active');
           const done = qs.filter(q => L.outputStatus(q.id, hist, '9999-12-31').state === 'mastered').length;
-          return cardHtml(c, `<small class="yoko-prog">卒業 ${done}/${qs.length}問</small>`);
+          const lp = lexProg.get(c.theme);
+          return cardHtml(c, `<small class="yoko-prog">卒業 ${done}/${qs.length}問${lp ? `　段0 字句 ${lp.mastered}/${lp.total}` : ''}</small>`);
         }).join('')}</div>`;
     }).join('');
     render(`
@@ -331,7 +359,7 @@
 
   async function showHome() {
     const today = L.today();
-    const [reviews, active, attempts, activeMock, activeOut] = await Promise.all([db.getAll('review'), getActiveSet(), db.getAll('attempts'), getActiveMock(), getActiveOutput()]);
+    const [reviews, active, attempts, activeMock, activeOut, activeLex] = await Promise.all([db.getAll('review'), getActiveSet(), db.getAll('attempts'), getActiveMock(), getActiveOutput(), getActiveLex()]);
     const sets = await db.getAll('sets');
     const due = reviews.filter(r => r.due <= today && state.qmap.has(r.qid)).length;
     const s = state.settings;
@@ -370,6 +398,7 @@
             ? `<button class="btn secondary mock-cta" data-act="mockresume">模試のつづき<small>残り ${fmtRemain(L.remainingMs(activeMock.deadline, Date.now()))}</small></button>`
             : `<button class="btn secondary mock-cta" data-act="mock">模試（${L.MOCK_SIZE}問・${L.MOCK_MINUTES}分）</button>`}
           ${outputBlock(sets, activeOut, today)}
+          ${lexBlock(sets, activeLex, today)}
           ${stageBlock(sets, today)}
           <div class="row-card ${due ? 'has-due' : ''}">
             <span>今日の復習</span><span class="num"><b data-id="due">${due}</b>問</span>
@@ -797,14 +826,14 @@
     // 午後ミニ：grader用（直近7日）と台帳用
     const hist = L.outputHistory(data.sets);
     const graderItems = L.pickForGrader(hist, L.addDays(L.today(now), -6), state.omap);
-    const outRows = L.buildOutputRows(hist, state.omap);
+    const outRows = L.buildOutputRows(hist, state.omap, state.lexMap);
     const outJson = {
       format: L.OUTPUT_LOG_FORMAT,
       exportedAt: now.toISOString(),
       fields: {
-        datetime: '答えた日時', kind: '種別（mini＝午後ミニ）', questionId: '問題ID', type: '問題の型', basedOn: 'もとにした問題IDまたはトピック',
-        self: '自己採点（○△×）', tags: '原因タグ', seconds: 'かかった秒数', flagged: '「あやしい」印を付けたならtrue',
-        field: '分野', stage: '段階（1本質・2判別・3事例）', mode: '本質の解き方（choice＝選択穴埋め、cloze＝穴埋め、bridge＝部品つき、blank＝白紙、他の型は空）',
+        datetime: '答えた日時', kind: '種別（mini＝午後ミニ、lex＝段0 字句）', questionId: '問題ID', type: '問題の型（段0は「字句・型」）', basedOn: 'もとにした問題IDまたはトピック（段0はテーマ）',
+        self: '自己採点（○△×。段0は自動採点）', tags: '原因タグ', seconds: 'かかった秒数', flagged: '「あやしい」印を付けたならtrue',
+        field: '分野', stage: '段階（0字句・1本質・2判別・3事例）', mode: '本質の解き方（choice＝選択穴埋め、cloze＝穴埋め、bridge＝部品つき、blank＝白紙、他の型は空）。段0は choice＝選択、cloze＝記入（選択肢なし）',
         verified: '確認つき○（判定が○で観点・失点理由・根拠・絞り込み・並べ替えのタップがすべて正解）ならtrue', grader: 'graderの判定（○△×、未入力は空）',
         rank: '優先度（必・準）',
       },
@@ -1849,6 +1878,267 @@
     `, 'outputresult');
   }
 
+  // ---------- 段0：字句 ----------
+  let lexBusy = false;
+
+  // 途中の段0。前日以前に始めたものは中断扱いにする
+  async function getActiveLex() {
+    const id = await db.getMeta('activeLexId');
+    if (!id) return null;
+    const set = await db.get('sets', id);
+    if (!set || set.kind !== 'output' || set.status !== 'active' || !Array.isArray(set.qids) || !Array.isArray(set.items) || !set.qids.every(L.isLexId)) {
+      await db.delete('meta', 'activeLexId');
+      return null;
+    }
+    if (L.staleOutputSet(set, L.today()) || set.index >= set.qids.length) {
+      set.status = set.index >= set.qids.length ? 'done' : 'abandoned';
+      set.endedAt = new Date().toISOString();
+      await db.saveLex(set, true);
+      return null;
+    }
+    return set;
+  }
+
+  async function currentLexUsage(set) {
+    const sets = (await db.getAll('sets')).filter(s => !set || s.id !== set.id);
+    if (set) sets.push(set);
+    return L.lexUsage(L.outputHistory(sets), L.today());
+  }
+
+  async function startLex() {
+    if (lexBusy || !state.lexItems.length) return;
+    lexBusy = true;
+    try {
+      const active = await getActiveLex();
+      if (active) { state.lex = active; await showLexQuestion(); return; }
+      const today = L.today();
+      const hist = L.outputHistory(await db.getAll('sets'));
+      const u = L.lexUsage(hist, today);
+      const ids = L.planLex(state.lexItems, hist, today, Math.min(L.LEX_SET_SIZE, u.remaining));
+      if (!ids.length) { showHome(); return; }
+      const set = { id: 'X' + Date.now(), kind: 'output', qids: ids, index: 0, results: [], items: [], startedAt: new Date().toISOString(), status: 'active' };
+      await db.startLex(set);
+      state.lex = set;
+      await showLexQuestion();
+    } catch (e) {
+      alert('始められませんでした：' + e.message);
+    } finally { lexBusy = false; }
+  }
+
+  async function resumeLex() {
+    const set = await getActiveLex();
+    if (!set) { showHome(); return; }
+    if ((await currentLexUsage(set)).remaining === 0) { showHome(); return; }
+    state.lex = set;
+    await showLexQuestion();
+  }
+
+  async function showLexQuestion() {
+    const set = state.lex;
+    // 問題データから消えた問題は飛ばす
+    while (set.index < set.qids.length && !state.lexMap.has(set.qids[set.index])) set.qids.splice(set.index, 1);
+    if (set.index >= set.qids.length) { await finishLex(); return; }
+    const x = state.lexMap.get(set.qids[set.index]);
+    const hist = L.outputHistory(await db.getAll('sets'));
+    const mode = L.lexMode(x, hist);
+    state.lexDraft = {
+      id: x.id, mode, order: mode === 'choice' ? L.shuffle([0, 1, 2, 3], Math.random) : [],
+      pick: null, fills: [], checked: false, hits: [], self: null, override: false, seconds: 0,
+    };
+    timerStart();
+    showLexStep();
+  }
+
+  // 空欄のある1文。空欄は【①】の番号つきの囲みで出す（記入では囲みの中に入力欄、答えた後は語と○×）
+  function lexSentence(x, d) {
+    const opts = L.lexOptions(x);
+    return L.lexSegments(x.text).map(s => {
+      if (s.blank === null) return esc(s.text);
+      const no = `<span class="lex-no">【${L.LEX_MARKS[s.blank]}】</span>`;
+      if (!d.checked) {
+        if (d.mode === 'cloze') {
+          return `<span class="lex-blank is-input">${no}<input class="lex-input" type="text" data-act="lexfill" data-i="${s.blank}" maxlength="30" value="${esc(d.fills[s.blank] || '')}" aria-label="空欄${L.LEX_MARKS[s.blank]}に入る語" autocomplete="off" autocapitalize="off" spellcheck="false"></span>`;
+        }
+        return `<span class="lex-blank" role="img" aria-label="空欄${L.LEX_MARKS[s.blank]}">${no}<span class="lex-gap"></span></span>`;
+      }
+      const word = d.mode === 'choice' ? opts[d.pick][s.blank] : String(d.fills[s.blank] || '').trim();
+      // 選択で×のときも、空欄ごとに合っているかを見せる（対比の片方だけ違う、を見つける）
+      const ok = d.override || L.lexTermOk(x.blanks[s.blank], word);
+      return `<span class="lex-blank ${ok ? 'is-right' : 'is-wrong'}">${no}${esc(word || '（空欄）')}<b class="lex-mark">${ok ? '○' : '×'}</b></span>`;
+    }).join('');
+  }
+
+  // 正誤どちらでも出す：正しい語・解説・隣の概念との違い
+  function lexExplain(x, d) {
+    const right = L.lexOptionLabel(L.lexOptions(x)[0]);
+    const cls = d.self === '○' ? 'is-ok' : d.self === '△' ? 'is-mid' : 'is-ng';
+    const head = d.self === '○' ? '正解' : d.self === '△' ? '一部正解' : '不正解';
+    const card = state.cardMap.get(x.theme);
+    return `<section class="card lex-explain" data-id="lexexplain">
+        <p class="tap-result ${cls}" data-id="lexresult">${head}　正しくは「${esc(right)}」</p>
+        <p class="lex-text">${esc(x.explain)}</p>
+        <p class="lex-neighbor" data-id="lexneighbor"><b>隣との違い</b>${esc(x.neighbor)}</p>
+        ${d.mode === 'cloze' && d.self !== '○' ? '<button class="textbtn" data-act="lexok">表記ゆれ・言い換えなので正解にする</button>' : ''}
+        ${d.override ? '<p class="note" data-id="lexoverride">表記ゆれとして正解にしました。</p>' : ''}
+      </section>
+      ${card ? `<details class="card yoko-peek" data-id="cardpeek"><summary>要項を見る（${esc(x.theme)}）</summary>${cardHtml(card)}</details>` : ''}`;
+  }
+
+  function lexChoices(x, d) {
+    const opts = L.lexOptions(x);
+    return `<div class="choice-opts" data-id="lexopts">${d.order.map(i => {
+      const cls = d.pick === null ? '' : i === d.pick ? (i === 0 ? 'is-right' : 'is-wrong') : i === 0 ? 'is-answer' : '';
+      const why = d.pick === null || i === 0 ? '' : `<small class="choice-why">${esc(x.wrong[i - 1].why)}</small>`;
+      return `<button class="tap choice-opt ${cls}" data-act="lexpick" data-i="${i}" ${d.pick === null ? '' : 'disabled'}>${esc(L.lexOptionLabel(opts[i]))}${why}</button>`;
+    }).join('')}</div>`;
+  }
+
+  function showLexStep() {
+    const set = state.lex;
+    const d = state.lexDraft;
+    const x = d && state.lexMap.get(d.id);
+    if (!x) return;
+    const isLog = x.kind === 'ログ';
+    const context = Array.isArray(x.context)
+      ? `<ol class="case-list ${isLog ? 'lex-log' : ''}" data-id="lexcontext">${x.context.map(s => `<li>${esc(s)}</li>`).join('')}</ol>` : '';
+    let cta;
+    if (d.checked) cta = '<button class="btn primary" data-act="lexnext">記録して次へ</button>';
+    else if (d.mode === 'choice') cta = '<button class="btn primary" disabled>選んでください</button>';
+    else cta = '<button class="btn primary" data-act="lexcheck" disabled>答え合わせ</button>';
+    render(`
+      ${outputBar(set, set.index)}
+      <article class="qbody">
+        <div class="qmeta"><span class="cat">段0 字句・${esc(x.kind)}</span><span class="badge">${esc(x.theme)}</span></div>
+        ${context}
+        <p class="qtext lex-sentence" data-id="lexsentence">${lexSentence(x, d)}</p>
+      </article>
+      <p class="mode-line" data-id="mode">解き方：<b>${esc(L.LEX_MODE_LABELS[d.mode])}</b>${d.mode === 'cloze' ? '（選択肢なし。囲みの中に書く）' : '（空欄に入る語を選ぶ）'}</p>
+      ${d.mode === 'choice' ? lexChoices(x, d) : ''}
+      ${d.checked ? lexExplain(x, d) : ''}
+      <div class="sticky-cta">${cta}</div>
+    `, 'lex');
+    app.dataset.qid = x.id;
+    if (!d.checked && d.mode === 'cloze') updateLexState();
+  }
+
+  function lexReady(x, d) { return x.blanks.every((_, i) => String(d.fills[i] || '').trim() !== ''); }
+
+  function updateLexState() {
+    const d = state.lexDraft;
+    const x = d && state.lexMap.get(d.id);
+    const b = app.querySelector('[data-act=lexcheck]');
+    if (x && b) b.disabled = !lexReady(x, d);
+  }
+
+  function onLexInput(el) {
+    const d = state.lexDraft;
+    if (!d || d.checked) return;
+    const i = Number(el.dataset.i);
+    if (Number.isInteger(i) && i >= 0 && i < 2) d.fills[i] = el.value;
+    updateLexState();
+  }
+
+  // 選択（1回だけ）。押したらすぐ正誤と解説
+  function lexPick(i) {
+    const d = state.lexDraft;
+    const x = d && state.lexMap.get(d.id);
+    if (!x || d.mode !== 'choice' || d.checked || !(Number.isInteger(i) && i >= 0 && i <= 3)) return;
+    d.pick = i;
+    d.self = i === 0 ? '○' : '×';
+    d.hits = i === 0 ? x.blanks.map((_, k) => k) : [];
+    d.seconds = timerStop();
+    d.checked = true;
+    const y = window.scrollY;
+    showLexStep();
+    window.scrollTo(0, y);
+  }
+
+  function lexCheck() {
+    const d = state.lexDraft;
+    const x = d && state.lexMap.get(d.id);
+    if (!x || d.mode !== 'cloze' || d.checked || !lexReady(x, d)) return;
+    const g = L.lexGrade(x, d.fills);
+    d.hits = g.hits;
+    d.self = g.self;
+    d.seconds = timerStop();
+    d.checked = true;
+    const y = window.scrollY;
+    showLexStep();
+    window.scrollTo(0, y);
+  }
+
+  // 記入で表記ゆれ・言い換えが×になったときの自己申告
+  function lexOverride() {
+    const d = state.lexDraft;
+    const x = d && state.lexMap.get(d.id);
+    if (!x || d.mode !== 'cloze' || !d.checked || d.self === '○') return;
+    d.self = '○';
+    d.hits = x.blanks.map((_, k) => k);
+    d.override = true;
+    const y = window.scrollY;
+    showLexStep();
+    window.scrollTo(0, y);
+  }
+
+  async function lexRecord() {
+    const set = state.lex;
+    const d = state.lexDraft;
+    if (lexBusy || !set || !d || !d.checked || set.status !== 'active' || d.id !== set.qids[set.index]) return;
+    lexBusy = true;
+    try {
+      const x = state.lexMap.get(d.id);
+      const words = d.mode === 'choice' ? L.lexOptions(x)[d.pick] : d.fills;
+      // 午後ミニと同じ形の記録（mode は choice＝選択／cloze＝記入）
+      const item = { oid: d.id, answer: L.lexAnswerText(x, words), hits: d.hits.slice(), self: d.self, tags: [], seconds: d.seconds, ts: new Date().toISOString(), mode: d.mode };
+      if (d.mode === 'choice') { item.choicePick = d.pick; item.choiceOk = d.pick === 0; }
+      set.items.push(item);
+      set.index++;
+      const u = await currentLexUsage(set);
+      const finished = set.index >= set.qids.length || u.remaining === 0;
+      if (finished) { set.status = 'done'; set.endedAt = item.ts; }
+      await db.saveLex(set, finished);
+      state.lexDraft = null;
+      if (finished) await showLexResult(); else await showLexQuestion();
+    } catch (e) {
+      alert('保存できませんでした：' + e.message);
+      showHome();
+    } finally { lexBusy = false; }
+  }
+
+  async function finishLex() {
+    const set = state.lex;
+    set.status = 'done';
+    set.endedAt = new Date().toISOString();
+    await db.saveLex(set, true);
+    await showLexResult();
+  }
+
+  async function showLexResult() {
+    const set = state.lex;
+    const u = await currentLexUsage(null);
+    const counts = { '○': 0, '△': 0, '×': 0 };
+    set.items.forEach(it => { counts[it.self]++; });
+    render(`
+      <section class="result-hero">
+        <p class="label">段0 字句の結果</p>
+        <p class="out-score" data-id="lexscore"><span class="okc">○${counts['○']}</span>　<span class="midc">△${counts['△']}</span>　<span class="ngc">×${counts['×']}</span></p>
+      </section>
+      <div class="pair">
+        <div class="mini"><span class="label">今日の段0</span><span class="num"><b>${u.doneToday}</b><small>/${L.LEX_DAILY}問</small></span></div>
+        <div class="mini"><span class="label">今週の午後ミニ</span><span class="num"><b>${Math.floor(u.weekSeconds / 60)}</b><small>/${Math.round(L.OUTPUT_WEEK_SECONDS / 60)}分</small></span></div>
+      </div>
+      <ol class="result-list">
+        ${set.items.map(it => {
+          const x = state.lexMap.get(it.oid);
+          const cls = it.self === '○' ? 'okc' : it.self === '△' ? 'midc' : 'ngc';
+          return `<li><span class="mark ${cls}">${esc(it.self)}</span><span class="rl-cat">${esc(x ? x.theme : '')}</span><span class="rl-src">${esc(it.oid)}　${esc(x ? x.kind : '')}　${esc(L.LEX_MODE_LABELS[it.mode] || '')}</span></li>`;
+        }).join('')}
+      </ol>
+      <p class="note">選択で○の問題は、次は選択肢なしの記入で出ます。記入で2回続けて○なら卒業です。</p>
+      <button class="btn primary" data-act="home">ホームへ</button>
+    `, 'lexresult');
+  }
+
   // ---------- 操作の受け付け ----------
   app.addEventListener('click', e => {
     const choiceBtn = e.target.closest('[data-choice]');
@@ -1886,6 +2176,12 @@
     else if (act === 'outorder') outputOrder(Number(el.dataset.i));
     else if (act === 'outorderreset') outputOrderReset();
     else if (act === 'outorderdone') outputOrderDone();
+    else if (act === 'lexstart') startLex();
+    else if (act === 'lexresume') resumeLex();
+    else if (act === 'lexpick') lexPick(Number(el.dataset.i));
+    else if (act === 'lexcheck') lexCheck();
+    else if (act === 'lexok') lexOverride();
+    else if (act === 'lexnext') lexRecord();
     else if (act === 'cards') showCards();
     else if (act === 'grade') setGrader(el);
     else if (act === 'outcheck') outputCheck();
@@ -1920,6 +2216,15 @@
   });
   app.addEventListener('input', e => {
     if (e.target.dataset.act === 'outanswer' || e.target.dataset.act === 'outfill') onOutputInput(e.target);
+    if (e.target.dataset.act === 'lexfill') onLexInput(e.target);
+  });
+  // 段0の記入：Enter で次の空欄へ、最後の空欄なら答え合わせ（変換確定の Enter は除く）
+  app.addEventListener('keydown', e => {
+    if (e.key !== 'Enter' || e.isComposing || e.target.dataset.act !== 'lexfill') return;
+    e.preventDefault();
+    const inputs = [...app.querySelectorAll('[data-act=lexfill]')];
+    const next = inputs[inputs.indexOf(e.target) + 1];
+    if (next) next.focus(); else lexCheck();
   });
 
   // ---------- 起動 ----------
@@ -1940,6 +2245,26 @@
       state.outputError = e.message;
     }
     await loadCards();
+    await loadLex();
+  }
+
+  // 段0（字句）の問題。読めなくても午後ミニは動かす（段0を出さないだけ）
+  async function loadLex() {
+    state.lexItems = [];
+    state.lexMap = new Map();
+    state.lexError = null;
+    if (state.outputError) return;
+    try {
+      const res = await fetch('data/lexical.json', { cache: 'no-cache' });
+      if (!res.ok) throw new Error('段0の問題を読み込めませんでした（' + res.status + '）');
+      const list = await res.json();
+      const errs = L.validateLexItems(list, state.outputs);
+      if (errs.length) throw new Error('段0の問題データに誤りがあります：' + errs[0]);
+      state.lexItems = list;
+      state.lexMap = new Map(list.map(x => [x.id, x]));
+    } catch (e) {
+      state.lexError = e.message;
+    }
   }
 
   // 要項カード。読めなくても午後ミニは動かす（カードを出さないだけ）
@@ -1984,7 +2309,7 @@
     }
   }
 
-  if (TEST_MODE) window.__a2 = { state, db, restoreFromText, buildFiles, submitMock, askConfirm, closeConfirm, getActiveOutput };
+  if (TEST_MODE) window.__a2 = { state, db, restoreFromText, buildFiles, submitMock, askConfirm, closeConfirm, getActiveOutput, getActiveLex };
 
   // 他のサイトに埋め込まれて操作されるのを防ぐ（確認用の画面だけは例外。別のデータベースを使う）
   if (window.top !== window.self && !TEST_MODE) {

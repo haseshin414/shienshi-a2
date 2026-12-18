@@ -717,3 +717,28 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round
 
 /* 部品つき */
 .parts { margin-top: 12px; }
+
+/* 段0：字句。空欄は【①】の番号つきの囲み（下線だけに頼らない） */
+.lex-sentence { line-height: 2.3; overflow-wrap: anywhere; }
+.lex-blank {
+  display: inline-flex; align-items: center; gap: 4px; margin: 0 2px; padding: 0 8px;
+  border: 2px solid var(--ink); border-radius: 8px; background: var(--signal-soft);
+  font-weight: 700; line-height: 1.7; vertical-align: baseline;
+}
+.lex-no { color: var(--signal); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.lex-gap { display: inline-block; min-width: 3.5em; }
+.lex-blank.is-input { padding-right: 4px; }
+.lex-input {
+  width: 9em; max-width: 60vw; margin: 2px 0; padding: 2px 6px; border: 1.5px solid var(--line-strong);
+  border-radius: 6px; background: var(--card); color: var(--ink); font: inherit; font-size: 17px; font-weight: 400;
+}
+.lex-blank.is-right { border-color: var(--ok); background: var(--ok-soft); color: var(--ok); }
+.lex-blank.is-wrong { border-color: var(--ng); background: var(--ng-soft); color: var(--ng); border-style: dashed; }
+.lex-mark { margin-left: 2px; }
+.lex-log { padding-left: 16px; list-style: none; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13.5px; line-height: 1.7; overflow-wrap: anywhere; }
+.lex-explain { margin-top: 14px; }
+.lex-explain .tap-result { margin-top: 0; }
+.tap-result.is-mid { color: #a86a00; }
+.lex-text { margin-top: 8px; font-size: 16px; line-height: 1.75; }
+.lex-neighbor { margin-top: 10px; padding: 8px 12px; border-left: 4px solid var(--signal); background: var(--paper); border-radius: 0 8px 8px 0; font-size: 15px; line-height: 1.7; }
+.lex-neighbor b { margin-right: 8px; color: var(--signal); }

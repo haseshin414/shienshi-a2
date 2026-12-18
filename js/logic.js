@@ -960,13 +960,14 @@
   }
 
   // 今日の件数と今週（月曜始まり）の分数
+  // 段0（字句、L-）の記録は今日の件数（1日の上限）には数えず、週の分数には数える
   function outputUsage(history, todayStr, limit) {
     const from = weekStart(todayStr);
     let doneToday = 0;
     let weekSeconds = 0;
     history.forEach(h => {
       const day = localDayOf(h.ts);
-      if (day === todayStr) doneToday++;
+      if (day === todayStr && !isLexId(h.oid)) doneToday++;
       if (day >= from && day <= todayStr) weekSeconds += h.seconds || 0;
     });
     const capped = weekSeconds >= OUTPUT_WEEK_SECONDS;
@@ -1092,8 +1093,18 @@
     return out;
   }
 
-  function buildOutputRows(history, omap) {
+  // lexMap（任意）：段0の問題。段0の記録は種別 lex・段階0の行にする
+  function buildOutputRows(history, omap, lexMap) {
     return history.slice().sort(byTs).map(h => {
+      if (isLexId(h.oid)) {
+        const x = lexMap ? lexMap.get(h.oid) : null;
+        return {
+          datetime: fmtDateTime(h.ts), kind: 'lex', questionId: h.oid,
+          type: x ? '字句・' + x.kind : '字句', basedOn: x ? x.theme : '',
+          self: h.self, tags: (h.tags || []).slice(), seconds: h.seconds, flagged: !!h.flag,
+          field: x ? x.field : '', stage: 0, mode: h.mode || '', verified: false, grader: '', rank: '',
+        };
+      }
       const q = omap.get(h.oid);
       return {
         datetime: fmtDateTime(h.ts), kind: 'mini', questionId: h.oid,
@@ -1112,7 +1123,7 @@
     const lines = [OUTPUT_CSV_HEADER.join(',')];
     rows.forEach(r => lines.push([
       r.datetime, r.kind, r.questionId, r.type, r.basedOn, r.self, (r.tags || []).join('/'), r.seconds, r.flagged ? 'あり' : 'なし',
-      r.field || '', r.stage ? STAGE_LABELS[r.stage] : '', MODE_LABELS[r.mode] || '', r.verified ? 'はい' : 'いいえ', r.grader || '', r.rank || '',
+      r.field || '', r.stage === 0 ? '字句' : r.stage ? STAGE_LABELS[r.stage] : '', (r.kind === 'lex' ? LEX_MODE_LABELS[r.mode] : MODE_LABELS[r.mode]) || '', r.verified ? 'はい' : 'いいえ', r.grader || '', r.rank || '',
     ].map(csvCell).join(',')));
     return lines.join('\r\n') + '\r\n';
   }
@@ -1121,8 +1132,8 @@
   const GRADER_MAX = 10;
   function pickForGrader(history, sinceStr, qmap, max) {
     const cap = max === undefined ? GRADER_MAX : Math.max(0, max);
-    // 選択穴埋めは自動判定なので出さない
-    const recent = history.filter(h => localDayOf(h.ts) >= sinceStr && !h.grader && h.mode !== 'choice').sort(byTs).reverse();
+    // 選択穴埋めと段0（字句）は自動判定なので出さない
+    const recent = history.filter(h => localDayOf(h.ts) >= sinceStr && !h.grader && h.mode !== 'choice' && !isLexId(h.oid)).sort(byTs).reverse();
     const oks = recent.filter(h => verifiedOk(h, qmap.get(h.oid)) && qmap.has(h.oid));
     const misses = recent.filter(h => h.self !== '○');
     return oks.concat(misses).slice(0, cap).sort(byTs);
@@ -1145,7 +1156,8 @@
   const GRADER_INPUT_MAX = 30;
   function graderInputs(history, sinceStr, max) {
     const cap = max === undefined ? GRADER_INPUT_MAX : Math.max(0, max);
-    return history.filter(h => localDayOf(h.ts) >= sinceStr).sort(byTs).reverse().slice(0, cap);
+    // 段0（字句）は自動判定なので判定を入れる対象にしない
+    return history.filter(h => localDayOf(h.ts) >= sinceStr && !isLexId(h.oid)).sort(byTs).reverse().slice(0, cap);
   }
 
   // 1問の手順：（初めてのテーマ）要項 → 観点 →（誤答添削）失点理由 →（事例）根拠 →（絞り込み）絞り込み →（断片つなぎ）並べ替え
@@ -1204,7 +1216,162 @@
     return out.join('\n') + '\n';
   }
 
+  // ---------- 段0：字句（要項カードにぶら下げる穴埋め） ----------
+  // 問題データは data/lexical.json（ID は L-0000）。記録は午後ミニと同じ sets(kind:'output') の items に、
+  // 既存の項目（mode: choice＝選択／cloze＝記入、choicePick、choiceOk、hits、self…）だけで入れる
+  const LEX_KINDS = ['定義', '文脈', '対策', 'ログ', '観点', '対比'];
+  const LEX_MODES = ['choice', 'cloze'];
+  const LEX_MODE_LABELS = { choice: '選択', cloze: '記入' };
+  const LEX_SET_SIZE = 6;
+  const LEX_DAILY = 12;
+  const LEX_MARKS = ['①', '②'];
+  const LEX_TEXT_MAX = 120, LEX_TERM_MAX = 30, LEX_WHY_MAX = 60, LEX_EXPLAIN_MAX = 120, LEX_NEIGHBOR_MAX = 60;
+  const LEX_CONTEXT_LINES = 6, LEX_CONTEXT_MAX = 100;
+
+  function isLexId(id) { return typeof id === 'string' && /^L-\d{4}$/.test(id); }
+  // 空欄の数：対比だけ①②の2つ、ほかは1つ
+  function lexBlankCount(x) { return x && x.kind === '対比' ? 2 : 1; }
+
+  // 文を空欄の前後に分ける。【①】→ blank 0、【②】→ blank 1
+  function lexSegments(text) {
+    const out = [];
+    const re = /【([①②])】/g;
+    let at = 0;
+    let m;
+    while ((m = re.exec(text))) {
+      if (m.index > at) out.push({ text: text.slice(at, m.index), blank: null });
+      out.push({ text: '', blank: LEX_MARKS.indexOf(m[1]) });
+      at = m.index + m[0].length;
+    }
+    if (at < text.length) out.push({ text: text.slice(at), blank: null });
+    return out;
+  }
+
+  // 記入の照合用に表記をそろえる（全角半角・大小文字・空白・中黒・かぎ括弧）
+  function normTerm(s) { return String(s ?? '').normalize('NFKC').toLowerCase().replace(/[\s・「」『』"'、。]/g, ''); }
+  function lexTermOk(blank, input) {
+    const v = normTerm(input);
+    return !!blank && v !== '' && [blank.answer].concat(blank.accept || []).some(a => normTerm(a) === v);
+  }
+
+  function validateLexItems(list, outputs) {
+    if (!Array.isArray(list)) return ['段0の問題データが配列ではありません'];
+    const errs = [];
+    const seen = new Set();
+    const fieldOf = new Map();
+    (outputs || []).forEach(q => { if (q && nonEmpty(q.theme)) fieldOf.set(q.theme, q.field); });
+    const term = s => nonEmpty(s) && charCount(s) <= LEX_TERM_MAX;
+    list.forEach((x, i) => {
+      const w = (x && x.id) || (i + 1) + '件目';
+      const e = m => errs.push(w + '：' + m);
+      if (!x || typeof x !== 'object') { e('形が正しくありません'); return; }
+      if (!isLexId(x.id)) e('ID は L-0000 形式');
+      else if (seen.has(x.id)) e('ID が重複'); else seen.add(x.id);
+      if (!LEX_KINDS.includes(x.kind)) e('kind が不正');
+      if (!nonEmpty(x.theme) || !fieldOf.has(x.theme)) e('theme が午後ミニの問題にない');
+      else if (fieldOf.get(x.theme) !== x.field) e('field が午後ミニの問題と違う');
+      const n = lexBlankCount(x);
+      if (!nonEmpty(x.text) || charCount(x.text) > LEX_TEXT_MAX) e('text は1〜' + LEX_TEXT_MAX + '字');
+      else {
+        const marks = x.text.match(/【[^】]*】/g) || [];
+        const want = LEX_MARKS.slice(0, n).map(m => '【' + m + '】');
+        if (marks.length !== n || want.some(m => !marks.includes(m))) e('空欄は' + want.join('と') + 'をちょうど1つずつ');
+        // 空欄のある文は1文だけ（句点は末尾の1つまで）
+        const stops = (x.text.match(/[。？！]/g) || []).length;
+        if (stops > 1 || (stops === 1 && !/[。？！]$/.test(x.text))) e('text は1文（句点は末尾だけ）');
+      }
+      if (x.context !== undefined && (!Array.isArray(x.context) || x.context.length < 1 || x.context.length > LEX_CONTEXT_LINES
+        || !x.context.every(s => nonEmpty(s) && charCount(s) <= LEX_CONTEXT_MAX && !s.includes('【')))) {
+        e('context は1〜' + LEX_CONTEXT_LINES + '行・各' + LEX_CONTEXT_MAX + '字以内で空欄なし');
+      }
+      const b = x.blanks;
+      const blanksOk = Array.isArray(b) && b.length === n && b.every(y => y && term(y.answer) && (y.accept === undefined || (Array.isArray(y.accept) && y.accept.every(term))));
+      if (!blanksOk) e('blanks は空欄と同数（answer・accept は各' + LEX_TERM_MAX + '字以内）');
+      const wr = x.wrong;
+      const wrongOk = Array.isArray(wr) && wr.length === 3 && wr.every(y => y && Array.isArray(y.fill) && y.fill.length === n && y.fill.every(term) && nonEmpty(y.why) && charCount(y.why) <= LEX_WHY_MAX);
+      if (!wrongOk) e('wrong は3個（fill は空欄と同数・各' + LEX_TERM_MAX + '字、why ' + LEX_WHY_MAX + '字以内）');
+      if (blanksOk && wrongOk) {
+        const keys = wr.map(y => y.fill.map(normTerm).join('|'));
+        if (new Set(keys).size !== keys.length) e('誤答肢が重複');
+        // 誤答肢が全部の空欄で正解（表記ゆれを含む）に当たると、記入で正解になってしまう
+        if (wr.some(y => y.fill.every((t, k) => lexTermOk(b[k], t)))) e('誤答肢が正解と同じ');
+      }
+      if (!nonEmpty(x.explain) || charCount(x.explain) > LEX_EXPLAIN_MAX) e('explain は1〜' + LEX_EXPLAIN_MAX + '字');
+      if (!nonEmpty(x.neighbor) || charCount(x.neighbor) > LEX_NEIGHBOR_MAX || /\n/.test(x.neighbor)) e('neighbor は1行・' + LEX_NEIGHBOR_MAX + '字以内');
+    });
+    return errs;
+  }
+
+  // 選択肢：0番が正解。各肢は空欄ごとの語の配列
+  function lexOptions(x) { return [x.blanks.map(b => b.answer)].concat(x.wrong.map(w => w.fill.slice())); }
+  function lexOptionLabel(fill) { return fill.length === 1 ? fill[0] : fill.map((t, i) => LEX_MARKS[i] + t).join('／'); }
+
+  // 記入の採点：合った空欄の番号と判定（全部○、一部△、なし×）
+  function lexGrade(x, fills) {
+    const hits = [];
+    x.blanks.forEach((b, i) => { if (lexTermOk(b, (fills || [])[i])) hits.push(i); });
+    return { hits, self: selfGrade(hits.length, x.blanks.length) };
+  }
+
+  // 記録に残す答案：空欄に語を入れた文
+  function lexAnswerText(x, fills) {
+    return lexSegments(x.text).map(s => (s.blank === null ? s.text : '【' + String((fills || [])[s.blank] ?? '').trim() + '】')).join('');
+  }
+
+  // 解き方：初回は選択。直近が×なら1段下げ、それ以外は1段上げる（選択→記入）
+  function lexMode(x, history) {
+    const mine = history.filter(h => h.oid === x.id).sort(byTs);
+    if (!mine.length) return LEX_MODES[0];
+    const last = mine[mine.length - 1];
+    const i = Math.max(0, LEX_MODES.indexOf(last.mode));
+    const next = effGrade(last) === '×' ? i - 1 : i + 1;
+    return LEX_MODES[Math.max(0, Math.min(LEX_MODES.length - 1, next))];
+  }
+
+  // 再出題：記入の○が2回続いたら卒業。選択は翌日、記入は午後ミニと同じ間隔
+  function lexStatus(id, history, todayStr) {
+    const mine = history.filter(h => h.oid === id).sort(byTs);
+    if (!mine.length) return { state: 'new', due: null };
+    const last = mine[mine.length - 1];
+    const ok = h => h.mode === 'cloze' && effGrade(h) === '○';
+    if (mine.length >= 2 && ok(last) && ok(mine[mine.length - 2])) return { state: 'mastered', due: null };
+    const days = last.mode === 'choice' ? 1 : (OUTPUT_INTERVALS[effGrade(last)] || 1);
+    const due = addDays(localDayOf(last.ts), days);
+    return { state: due <= todayStr ? 'due' : 'waiting', due };
+  }
+
+  // 段0の今日の件数と残り。週の分数は午後ミニと共有（週60分に達したら段0も止まる）
+  function lexUsage(history, todayStr) {
+    const u = outputUsage(history, todayStr, 0);
+    const doneToday = history.filter(h => isLexId(h.oid) && localDayOf(h.ts) === todayStr).length;
+    return { doneToday, weekSeconds: u.weekSeconds, capped: u.capped, remaining: u.capped ? 0 : Math.max(0, LEX_DAILY - doneToday) };
+  }
+
+  // 出題：期限の来た復習（期限の古い順）→ 新問（データの順＝テーマごと）。今日解いた問題は出さない
+  function planLex(items, history, todayStr, n) {
+    const done = new Set(history.filter(h => localDayOf(h.ts) === todayStr).map(h => h.oid));
+    const st = new Map(items.map(x => [x.id, lexStatus(x.id, history, todayStr)]));
+    const due = items.filter(x => st.get(x.id).state === 'due' && !done.has(x.id))
+      .sort((a, b) => cmpStr(st.get(a.id).due, st.get(b.id).due) || cmpStr(a.id, b.id));
+    const fresh = items.filter(x => st.get(x.id).state === 'new');
+    return due.concat(fresh).slice(0, Math.max(0, n)).map(x => x.id);
+  }
+
+  // テーマごとの段0の問題数と卒業数
+  function lexThemeProgress(items, history) {
+    const out = new Map();
+    items.forEach(x => {
+      if (!out.has(x.theme)) out.set(x.theme, { total: 0, mastered: 0 });
+      const r = out.get(x.theme);
+      r.total++;
+      if (lexStatus(x.id, history, '9999-12-31').state === 'mastered') r.mastered++;
+    });
+    return out;
+  }
+
   g.A2Logic = {
+    LEX_KINDS, LEX_MODES, LEX_MODE_LABELS, LEX_SET_SIZE, LEX_DAILY, LEX_MARKS, isLexId, lexBlankCount, lexSegments, normTerm, lexTermOk,
+    validateLexItems, lexOptions, lexOptionLabel, lexGrade, lexAnswerText, lexMode, lexStatus, lexUsage, planLex, lexThemeProgress,
     MOCK_SIZE, MOCK_MINUTES, allocateByShare, selectMock, gradeMock, mockVerdict,
     mockHistory, mockSummary, mockReadiness, remainingMs,
     TAGS, tagsFor, MEMO_MAX, ANSWER_MAX, TAG_MAX_LEN, TAG_MAX_COUNT, applyAttemptNote, tagCounts,
